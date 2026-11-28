@@ -38,9 +38,9 @@ jobs:
           APP_NAME: ${{ vars.AZURE_APP_NAME }}
           STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT_NAME }}
           GHCR_USERNAME: ${{ vars.GHCR_PULL_USERNAME }}
-          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          REGISTRY_VAULT: ${{ vars.AZURE_GHCR_KEY_VAULT_NAME }}
         run: |
-          for name in RESOURCE_GROUP APP_NAME STORAGE_ACCOUNT GHCR_USERNAME GHCR_PULL_TOKEN; do
+          for name in RESOURCE_GROUP APP_NAME STORAGE_ACCOUNT GHCR_USERNAME REGISTRY_VAULT; do
             if [[ -z "${!name}" ]]; then
               echo "::error::Missing deployment configuration: $name. See docs/azure-deployment.md."
               exit 1
@@ -79,29 +79,16 @@ jobs:
           APP_NAME: ${{ vars.AZURE_APP_NAME }}
           STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT_NAME }}
           GHCR_USERNAME: ${{ vars.GHCR_PULL_USERNAME }}
-          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          REGISTRY_VAULT: ${{ vars.AZURE_GHCR_KEY_VAULT_NAME }}
           IMAGE_REF: ${{ steps.image.outputs.ref }}
         run: |
-          umask 077
-          parameters=$(mktemp --suffix=.json)
-          trap 'rm -f "$parameters"' EXIT
-          jq -n '{
-            "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
-            contentVersion: "1.0.0.0",
-            parameters: {
-              appName: {value: env.APP_NAME},
-              storageAccountName: {value: env.STORAGE_ACCOUNT},
-              image: {value: env.IMAGE_REF},
-              registryUsername: {value: env.GHCR_USERNAME},
-              registryPassword: {value: env.GHCR_PULL_TOKEN}
-            }
-          }' > "$parameters"
           url=$(az deployment group create \
             --name "container-app-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
             --resource-group "$RESOURCE_GROUP" \
             --mode Incremental \
             --template-file infra/main.bicep \
-            --parameters "@$parameters" \
+            --parameters appName="$APP_NAME" storageAccountName="$STORAGE_ACCOUNT" \
+              image="$IMAGE_REF" registryUsername="$GHCR_USERNAME" registryVaultName="$REGISTRY_VAULT" \
             --query 'properties.outputs.appUrl.value' --output tsv \
             --only-show-errors)
           test -n "$url"

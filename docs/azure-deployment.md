@@ -7,7 +7,7 @@ The deployment uses a private image in GitHub Container Registry (GHCR). It reus
 ## One-time setup
 
 1. Keep the existing `wdsf-analyzer-rg` resource group, storage account, and `cache` container. The template expects all three to exist and uses incremental deployment. Have a subscription administrator register `Microsoft.App` and `Microsoft.ManagedIdentity` if they are not already registered.
-2. Keep the existing GitHub-to-Azure OIDC federation for `repo:fabian-lohauss/Analyzer:environment:production`. The GitHub Actions identity needs permission to deploy in the resource group and create role assignments on the two containers. The existing resource-group Owner assignment satisfies both requirements. The application's own managed identity is separate.
+2. Keep the existing GitHub-to-Azure OIDC federation for `repo:fabian-lohauss/Analyzer:environment:production`. The GitHub Actions identity needs permission to deploy in the resource group and create role assignments on the two containers and the registry secret. The existing resource-group Owner assignment satisfies these requirements. The application's own managed identity is separate.
 3. Configure the GitHub `production` environment:
 
    | Kind | Name | Value |
@@ -19,9 +19,9 @@ The deployment uses a private image in GitHub Container Registry (GHCR). It reus
    | Variable | `AZURE_APP_NAME` | Container App name, e.g. `wdsf-analyzer` |
    | Variable | `AZURE_STORAGE_ACCOUNT_NAME` | `wdsfwdsfanalyzerxv3itwfe` |
    | Variable | `GHCR_PULL_USERNAME` | GitHub login of the pull-token owner |
-   | Secret | `GHCR_PULL_TOKEN` | Classic GitHub PAT with `read:packages` |
+   | Variable | `AZURE_GHCR_KEY_VAULT_NAME` | `kvwdsfanalyzer`, the existing RBAC-enabled vault in the same group |
 
-4. Ensure the pull-token owner can read the private `ghcr.io/fabian-lohauss/analyzer` package (authorize SSO if required). New GHCR packages default to private. If the package already exists, confirm that it is private and gives this repository Actions write access. CI publishes with its built-in `GITHUB_TOKEN`, not the pull token. Keep the pull token out of source, and rotate it before it expires by updating the environment secret and rerunning the workflow. Future cold starts may need to pull the image again.
+4. Store a classic GitHub PAT with `read:packages` as `GHCR-PACKAGE-READ` in that Key Vault. The template gives the app identity the Key Vault Secrets User role on that secret only. The token stays out of GitHub Actions; CI publishes with its built-in `GITHUB_TOKEN`. The pull-token owner needs access to the private `ghcr.io/fabian-lohauss/analyzer` package (and SSO authorization if required). New GHCR packages default to private; if the package already exists, confirm it is private and gives this repository Actions write access. Rotate the token before expiry by adding a new version of the same Key Vault secret. Verify a fresh image pull before revoking the old token: a cold start may need to pull the image again.
 
 ## Deploy and verify
 

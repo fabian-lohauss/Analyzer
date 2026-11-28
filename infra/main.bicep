@@ -15,12 +15,17 @@ param image string
 
 param registryUsername string
 
-@secure()
-param registryPassword string
+@description('Existing RBAC-enabled Key Vault in this resource group.')
+param registryVaultName string
 
 var cacheContainerName = 'cache'
 var keyContainerName = 'data-protection'
 var registrySecretName = 'ghcr-pull-token'
+var vaultSecretName = 'GHCR-PACKAGE-READ'
+
+resource registryVault 'Microsoft.KeyVault/vaults@2023-07-01' existing = {
+  name: registryVaultName
+}
 
 resource storage 'Microsoft.Storage/storageAccounts@2025-06-01' existing = {
   name: storageAccountName
@@ -42,6 +47,15 @@ resource keyContainer 'Microsoft.Storage/storageAccounts/blobServices/containers
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: '${appName}-identity'
   location: location
+}
+
+module registrySecretAccess './registry-secret-role-assignment.bicep' = {
+  name: '${appName}-registry-secret-access'
+  params: {
+    vaultName: registryVault.name
+    secretName: vaultSecretName
+    principalId: identity.properties.principalId
+  }
 }
 
 module blobAccess './blob-role-assignment.bicep' = [for container in [cacheContainerName, keyContainerName]: {
@@ -95,7 +109,8 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
       secrets: [
         {
           name: registrySecretName
-          value: registryPassword
+          keyVaultUrl: uri(registryVault.properties.vaultUri, 'secrets/${vaultSecretName}')
+          identity: identity.id
         }
       ]
       registries: [
@@ -166,6 +181,7 @@ resource app 'Microsoft.App/containerApps@2025-01-01' = {
   }
   dependsOn: [
     blobAccess
+    registrySecretAccess
   ]
 }
 
