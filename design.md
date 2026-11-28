@@ -252,7 +252,9 @@ Raw absolute scores must not be averaged across events.
 
 ### Main Judge Matrix Display
 
-The primary judge overview should be a matrix with one row per adjudicator. Competition columns should be ordered by competition date.
+The primary judge overview should be a matrix with one row per adjudicator. Competition columns should be ordered by competition date and show the day, month, and year so same-city events in the same month can be distinguished.
+
+The results page puts the couple, coverage, and analysis controls in one compact toolbar above the matrix. MIN, coverage month, and refresh remain visible; on narrow screens the toolbar stacks and the judge list uses the mobile cards.
 
 Recommended fixed columns:
 

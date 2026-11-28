@@ -2,13 +2,33 @@
 @model IndexModel
 @{
     ViewData["Title"] = "Competition analysis";
+    var analysis = Model.Analysis;
+    ViewData["PageClass"] = analysis is null ? null : "analysis-results";
 }
 
-<section class="query-toolbar">
-    <div class="query-title">
-        <p class="eyebrow">WDSF official results</p>
-        <h1>Competition analysis</h1>
-    </div>
+<section class="query-toolbar @(analysis is null ? "" : "results-toolbar")">
+    @if (analysis is null)
+    {
+        <div class="query-title">
+            <p class="eyebrow">WDSF official results</p>
+            <h1>Competition analysis</h1>
+        </div>
+    }
+    else
+    {
+        <div class="results-identity">
+            <h1>@analysis.Athlete.Name <span>+</span> @(analysis.Partnership?.PartnerName ?? "Partner unavailable")</h1>
+            <p>@analysis.Competitions.Count completed competitions · since @analysis.CoverageStart.ToString("MMM yyyy") · @analysis.Athlete.Country · @analysis.Athlete.AgeGroup</p>
+            <div class="results-actions">
+                <a href="@analysis.Athlete.ProfileUrl" target="_blank" rel="noopener">WDSF profile ↗</a>
+                <form method="post" data-analysis-form>
+                    <input type="hidden" name="Min" value="@Model.Min" />
+                    <input type="hidden" name="CoverageStart" value="@Model.CoverageStart" />
+                    <button type="submit" name="refresh" value="true" class="secondary-button">Refresh source</button>
+                </form>
+            </div>
+        </div>
+    }
     <form method="post" class="min-form" data-analysis-form>
         <div class="input-row">
             <label asp-for="Min">Partner MIN<input asp-for="Min" inputmode="numeric" autocomplete="off" placeholder="10006615" /></label>
@@ -25,7 +45,7 @@
     <div class="notice notice-error" role="alert"><strong>Analysis could not be loaded.</strong><span>@Model.LoadError</span></div>
 }
 
-@if (Model.Analysis is null)
+@if (analysis is null)
 {
     <section class="empty-state">
         <p>Enter either partner's MIN to analyze completed competitions from the selected month onward.</p>
@@ -33,31 +53,15 @@
 }
 else
 {
-    var analysis = Model.Analysis;
     var judges = analysis.Judges ?? [];
     var analyzedCompetitions = analysis.Competitions
         .Where(competition => judges.Any(judge => judge.CompetitionValues.ContainsKey(competition.Id)))
         .OrderByDescending(competition => competition.Date)
         .ToList();
-    <section class="identity-strip">
-        <div>
-            <h2>@analysis.Athlete.Name <span>+</span> @(analysis.Partnership?.PartnerName ?? "Partner unavailable")</h2>
-            <p>@analysis.Competitions.Count completed competitions · since @analysis.CoverageStart.ToString("MMM yyyy") · @analysis.Athlete.Country · @analysis.Athlete.AgeGroup</p>
-        </div>
-        <div class="identity-actions">
-            <a href="@analysis.Athlete.ProfileUrl" target="_blank" rel="noopener">WDSF profile ↗</a>
-            <form method="post" data-analysis-form>
-                <input type="hidden" asp-for="Min" />
-                <input type="hidden" asp-for="CoverageStart" />
-                <button type="submit" name="refresh" value="true" class="secondary-button">Refresh source</button>
-            </form>
-        </div>
-    </section>
-
     <section class="data-section judge-section">
         <div class="section-heading">
-            <div><p class="eyebrow">Last round reached</p><h2>Judge matrix</h2></div>
-            <p>One score per competition: P = recall marks · F = final rank adjusted by Δ, the difference from the official dance places</p>
+            <h2>Judge matrix</h2>
+            <p>Last round reached · P = recall marks · F = final support · Δ = difference from official dance places</p>
         </div>
         @if (judges.Count == 0)
         {
@@ -94,7 +98,7 @@ else
                                     data-filter-label="@filterLabel"
                                     title="Filter to @competition.Type, @competition.Location on @competition.Date.ToString("dd MMM yyyy")"
                                     aria-pressed="false">
-                                <span>@city</span><small>@competition.Date.ToString("MMM yy")</small>
+                                <span>@city</span><small>@competition.Date.ToString("d MMM yy")</small>
                             </button>
                         </th>
                     }
