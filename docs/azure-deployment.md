@@ -1,73 +1,51 @@
 # Azure deployment
 
-The application runs on Azure App Service and uses a public Azure Blob container for its cache. Individual cached pages can be read anonymously because their source data is public. Container listing is not public, and only the App Service managed identities can write blobs.
+The Analyzer runs on Azure Container Apps Consumption in West Europe. Its HTTPS URL stays available while the app scales to zero. The first request after idle starts a replica; a cold start under one minute is a target, not a guarantee. A fresh analysis can take longer because it fetches WDSF pages.
+
+The deployment uses a private image in GitHub Container Registry (GHCR). It reuses the existing `cache` container in `wdsfwdsfanalyzerxv3itwfe` without redeploying or changing the storage account or cache. It adds a **private** `data-protection` container for ASP.NET Core keys so forms remain usable after a restart. A user-assigned managed identity has Blob Data Contributor on those two containers. The cache's existing anonymous blob-read policy is unchanged.
 
 ## One-time setup
 
-1. Create an Azure resource group.
-2. Create a Microsoft Entra application or user-assigned identity for GitHub Actions and configure a federated credential for `fabian-lohauss/Analyzer` and the `production` GitHub environment.
-3. Confirm that the identity and target subscription belong to the same Microsoft Entra tenant.
-4. Grant the identity's service principal Owner on the resource group. The infrastructure deployment creates managed-identity role assignments, which require `Microsoft.Authorization/roleAssignments/write`. For an app registration, use its service principal object ID for the role assignment, not the application/client ID:
+1. Keep the existing `wdsf-analyzer-rg` resource group, storage account, and `cache` container. The template expects all three to exist and uses incremental deployment. Have a subscription administrator register `Microsoft.App` and `Microsoft.ManagedIdentity` if they are not already registered.
+2. Keep the existing GitHub-to-Azure OIDC federation for `repo:fabian-lohauss/Analyzer:environment:production`. The GitHub Actions identity needs permission to deploy in the resource group and create role assignments on the two containers. The existing resource-group Owner assignment satisfies both requirements. The application's own managed identity is separate.
+3. Configure the GitHub `production` environment:
 
-    ```bash
-    subscription_id="<subscription-id>"
-    resource_group="<resource-group>"
-    client_id="<application-client-id>"
+   | Kind | Name | Value |
+   | --- | --- | --- |
+   | Variable | `AZURE_CLIENT_ID` | Azure OIDC identity client ID |
+   | Variable | `AZURE_TENANT_ID` | Azure tenant ID for the subscription |
+   | Variable | `AZURE_SUBSCRIPTION_ID` | Target subscription ID |
+   | Variable | `AZURE_RESOURCE_GROUP` | `wdsf-analyzer-rg` |
+   | Variable | `AZURE_APP_NAME` | Container App name, e.g. `wdsf-analyzer` |
+   | Variable | `AZURE_STORAGE_ACCOUNT_NAME` | `wdsfwdsfanalyzerxv3itwfe` |
+   | Variable | `GHCR_PULL_USERNAME` | GitHub login of the pull-token owner |
+   | Secret | `GHCR_PULL_TOKEN` | Classic GitHub PAT with `read:packages` |
 
-    az account set --subscription "$subscription_id"
-    subscription_tenant_id=$(az account show --query tenantId --output tsv)
-    service_principal_id=$(az ad sp show --id "$client_id" --query id --output tsv)
-    resource_group_id=$(az group show --name "$resource_group" --query id --output tsv)
+4. Ensure the pull-token owner can read the private `ghcr.io/fabian-lohauss/analyzer` package (authorize SSO if required). New GHCR packages default to private. If the package already exists, confirm that it is private and gives this repository Actions write access. CI publishes with its built-in `GITHUB_TOKEN`, not the pull token. Keep the pull token out of source, and rotate it before it expires by updating the environment secret and rerunning the workflow. Future cold starts may need to pull the image again.
 
-    az role assignment create \
-       --assignee-object-id "$service_principal_id" \
-       --assignee-principal-type ServicePrincipal \
-       --role Owner \
-       --scope "$resource_group_id"
-    ```
+## Deploy and verify
 
-    Use `subscription_tenant_id` as `AZURE_TENANT_ID`.
-5. Add these GitHub environment variables under the `production` environment:
+A push to `master` or a manual run of **Deploy to Azure** tests the code, publishes a versioned image, and deploys a single active revision pinned to the image digest. The workflow summary shows the digest and the HTTPS URL. It checks `/health` and the landing page; rendering the search form exercises the private Blob-backed key ring. The public URL is not the former App Service URL.
 
-   | Variable | Value |
-   | --- | --- |
-   | `AZURE_CLIENT_ID` | Client ID of the federated identity |
-   | `AZURE_TENANT_ID` | Microsoft Entra tenant ID |
-   | `AZURE_SUBSCRIPTION_ID` | Azure subscription ID |
-   | `AZURE_RESOURCE_GROUP` | Existing resource group name |
-   | `AZURE_APP_NAME` | Globally unique App Service name |
-
-The identity uses OpenID Connect, so no Azure client secret or publish profile is stored in GitHub.
-
-## Troubleshooting OIDC login
-
-`Error: No subscriptions found for ...` means Entra authenticated the federated identity, but Azure CLI could not find a subscription that the service principal can access. This is different from a federated credential mismatch, which reports an `AADSTS70021` or `AADSTS700213` error.
-
-From an Azure CLI session with permission to inspect the subscription, verify the workflow values and RBAC assignment:
+After the first deployment, try a cached analysis and its cell details, then a refresh from WDSF. To measure cold readiness, stop sending requests (including uptime checks), wait until Azure reports zero replicas, then time a new request to the landing page:
 
 ```bash
-subscription_id="<AZURE_SUBSCRIPTION_ID>"
-tenant_id="<AZURE_TENANT_ID>"
-client_id="<AZURE_CLIENT_ID>"
-resource_group="<AZURE_RESOURCE_GROUP>"
-
-az account show --subscription "$subscription_id" \
-   --query "{subscriptionId:id, tenantId:tenantId}" \
-   --output table
-
-service_principal_id=$(az ad sp show --id "$client_id" --query id --output tsv)
-az role assignment list \
-   --assignee-object-id "$service_principal_id" \
-   --scope "/subscriptions/$subscription_id/resourceGroups/$resource_group" \
-   --include-inherited \
-   --query "[].{role:roleDefinitionName, scope:scope}" \
-   --output table
+curl --silent --show-error --fail --output /dev/null --max-time 60 \
+  --write-out 'HTTP %{http_code}; total %{time_total}s\n' "https://<app-fqdn>/"
 ```
 
-The tenant reported by `az account show` must equal `tenant_id`, and the role list must include `Owner` at the resource-group scope (or a parent scope). If the role was just added, wait several minutes for Azure RBAC propagation before rerunning the workflow. Also verify that the variables are defined on the GitHub `production` environment, because environment variables override repository variables with the same names.
+The app starts with 0.25 vCPU, 0.5 GiB RAM, and 0–1 replicas. Check memory during a fresh analysis before increasing the allocation. If a browser form made before scale-to-zero can still be submitted after waking, the persistent key ring is working across restarts.
 
-## Deployment
+## Operations
 
-Push to `master` or run the **Deploy to Azure** workflow manually. The workflow restores, tests, publishes, provisions the resources, deploys to the staging slot, checks `/health`, and swaps staging into production.
+- Leave the app deployed; at zero replicas there is no Container Apps compute charge. Blob storage, traffic, and any separately configured registry or monitoring services may still be billed. The template does not create an Azure registry or Log Analytics workspace.
+- Keep deployed image digests tagged in GHCR so Azure can pull them on a cold start, and retain at least one tested previous image. To roll back, update the Container App to the prior digest in Azure and rerun the smoke checks. A later successful workflow run replaces that rollback.
+- The new deployment does not recreate or delete legacy App Service resources. If any still exist, inspect and remove them separately only when no longer needed. Do not delete the resource group to stop compute; it holds the cache.
+- If Azure sign-in reports “No subscriptions found,” confirm the configured tenant owns the subscription and the federated principal still has the resource-group role assignment. If the new app starts but the landing-page check initially fails, allow time for the new container-scoped role assignments to propagate and retry.
 
-Local development needs no Azure configuration and continues to use `App_Data/cache`. To use Blob Storage locally, set `Storage__ServiceUri` and authenticate with Azure CLI or Visual Studio credentials.
+Local development continues to use `App_Data/cache` unless `Storage__ServiceUri` is configured. To run the image locally with HTTP and the file cache:
+
+```bash
+docker build -t wdsf-analyzer .
+docker run --rm -p 8080:8080 -e ASPNETCORE_ENVIRONMENT=Development wdsf-analyzer
+```

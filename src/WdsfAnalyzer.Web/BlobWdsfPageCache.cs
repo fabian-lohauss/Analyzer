@@ -1,23 +1,14 @@
 using System.Security.Cryptography;
 using System.Text;
 using Azure;
-using Azure.Identity;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using WdsfAnalyzer.Core;
 
 namespace WdsfAnalyzer.Web;
 
-public sealed class BlobWdsfPageCache : IWdsfPageCache
+public sealed class BlobWdsfPageCache(BlobContainerClient container) : IWdsfPageCache
 {
-    private readonly BlobContainerClient container;
-
-    public BlobWdsfPageCache(Uri serviceUri, string containerName)
-    {
-        var blobService = new BlobServiceClient(serviceUri, new DefaultAzureCredential());
-        container = blobService.GetBlobContainerClient(containerName);
-    }
-
     public async Task<string?> GetAsync(Uri url, CancellationToken cancellationToken = default)
     {
         try

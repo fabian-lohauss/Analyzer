@@ -1,137 +1,172 @@
 targetScope = 'resourceGroup'
 
-@description('Globally unique Azure App Service name.')
-@minLength(3)
+@description('Container App name.')
+@minLength(2)
+@maxLength(32)
 param appName string
 
 param location string = resourceGroup().location
 
-@allowed([
-  'B1'
-  'S1'
-])
-param appServiceSku string = 'S1'
+@description('Existing storage account in this resource group.')
+param storageAccountName string
 
-var storageName = 'wdsf${take(toLower(replace('${appName}${uniqueString(resourceGroup().id)}', '-', '')), 20)}'
-var blobContributorRoleId = subscriptionResourceId(
-  'Microsoft.Authorization/roleDefinitions',
-  'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
-)
+@description('Private GHCR image reference pinned to a digest.')
+param image string
 
-resource storage 'Microsoft.Storage/storageAccounts@2025-06-01' = {
-  name: storageName
-  location: location
-  sku: {
-    name: 'Standard_LRS'
-  }
-  kind: 'StorageV2'
-  properties: {
-    allowBlobPublicAccess: true
-    allowSharedKeyAccess: false
-    minimumTlsVersion: 'TLS1_2'
-    supportsHttpsTrafficOnly: true
-  }
+param registryUsername string
+
+@secure()
+param registryPassword string
+
+var cacheContainerName = 'cache'
+var keyContainerName = 'data-protection'
+var registrySecretName = 'ghcr-pull-token'
+
+resource storage 'Microsoft.Storage/storageAccounts@2025-06-01' existing = {
+  name: storageAccountName
 }
 
-resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2025-06-01' = {
+resource blobService 'Microsoft.Storage/storageAccounts/blobServices@2025-06-01' existing = {
   parent: storage
   name: 'default'
 }
 
-resource cacheContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2025-06-01' = {
+resource keyContainer 'Microsoft.Storage/storageAccounts/blobServices/containers@2025-06-01' = {
   parent: blobService
-  name: 'cache'
+  name: keyContainerName
   properties: {
-    publicAccess: 'Blob'
+    publicAccess: 'None'
   }
 }
 
-resource plan 'Microsoft.Web/serverfarms@2024-11-01' = {
-  name: '${appName}-plan'
+resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
+  name: '${appName}-identity'
   location: location
-  sku: {
-    name: appServiceSku
+}
+
+module blobAccess './blob-role-assignment.bicep' = [for container in [cacheContainerName, keyContainerName]: {
+  name: '${appName}-${container}-blob-access'
+  params: {
+    storageName: storage.name
+    containerName: container
+    principalId: identity.properties.principalId
   }
-  kind: 'linux'
+  dependsOn: [
+    keyContainer
+  ]
+}]
+
+resource environment 'Microsoft.App/managedEnvironments@2025-01-01' = {
+  name: '${appName}-env'
+  location: location
   properties: {
-    reserved: true
+    appLogsConfiguration: {
+      destination: 'none'
+    }
+    workloadProfiles: [
+      {
+        name: 'Consumption'
+        workloadProfileType: 'Consumption'
+      }
+    ]
   }
 }
 
-resource app 'Microsoft.Web/sites@2024-11-01' = {
+resource app 'Microsoft.App/containerApps@2025-01-01' = {
   name: appName
   location: location
   identity: {
-    type: 'SystemAssigned'
+    type: 'UserAssigned'
+    userAssignedIdentities: {
+      '${identity.id}': {}
+    }
   }
   properties: {
-    serverFarmId: plan.id
-    httpsOnly: true
-    siteConfig: {
-      alwaysOn: appServiceSku != 'B1'
-      ftpsState: 'Disabled'
-      healthCheckPath: '/health'
-      linuxFxVersion: 'DOTNETCORE|10.0'
-      minTlsVersion: '1.2'
-      appSettings: [
+    environmentId: environment.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      activeRevisionsMode: 'Single'
+      ingress: {
+        external: true
+        allowInsecure: false
+        targetPort: 8080
+        transport: 'auto'
+      }
+      secrets: [
         {
-          name: 'Storage__ServiceUri'
-          value: storage.properties.primaryEndpoints.blob
+          name: registrySecretName
+          value: registryPassword
         }
+      ]
+      registries: [
         {
-          name: 'Storage__ContainerName'
-          value: cacheContainer.name
+          server: 'ghcr.io'
+          username: registryUsername
+          passwordSecretRef: registrySecretName
         }
       ]
     }
-  }
-}
-
-resource staging 'Microsoft.Web/sites/slots@2024-11-01' = if (appServiceSku != 'B1') {
-  parent: app
-  name: 'staging'
-  location: location
-  identity: {
-    type: 'SystemAssigned'
-  }
-  properties: {
-    serverFarmId: plan.id
-    httpsOnly: true
-    siteConfig: {
-      alwaysOn: true
-      ftpsState: 'Disabled'
-      healthCheckPath: '/health'
-      linuxFxVersion: 'DOTNETCORE|10.0'
-      minTlsVersion: '1.2'
-      appSettings: [
+    template: {
+      containers: [
         {
-          name: 'Storage__ServiceUri'
-          value: storage.properties.primaryEndpoints.blob
-        }
-        {
-          name: 'Storage__ContainerName'
-          value: cacheContainer.name
+          name: 'analyzer'
+          image: image
+          resources: {
+            cpu: json('0.25')
+            memory: '0.5Gi'
+          }
+          env: [
+            {
+              name: 'Ingress__TerminatesHttps'
+              value: 'true'
+            }
+            {
+              name: 'Storage__ServiceUri'
+              value: storage.properties.primaryEndpoints.blob
+            }
+            {
+              name: 'Storage__ContainerName'
+              value: cacheContainerName
+            }
+            {
+              name: 'Storage__ManagedIdentityClientId'
+              value: identity.properties.clientId
+            }
+            {
+              name: 'Storage__DataProtectionContainerName'
+              value: keyContainer.name
+            }
+          ]
+          probes: [for probeType in ['Startup', 'Readiness', 'Liveness']: {
+            type: probeType
+            httpGet: {
+              path: '/health'
+              port: 8080
+            }
+            periodSeconds: probeType == 'Startup' ? 2 : 10
+            failureThreshold: probeType == 'Startup' ? 30 : 3
+          }]
         }
       ]
+      scale: {
+        minReplicas: 0
+        maxReplicas: 1
+        rules: [
+          {
+            name: 'http'
+            http: {
+              metadata: {
+                concurrentRequests: '10'
+              }
+            }
+          }
+        ]
+      }
     }
   }
+  dependsOn: [
+    blobAccess
+  ]
 }
 
-module appBlobAccess './blob-role-assignment.bicep' = {
-  params: {
-    storageName: storage.name
-    principalId: app.identity.principalId
-    roleDefinitionId: blobContributorRoleId
-  }
-}
-
-module stagingBlobAccess './blob-role-assignment.bicep' = if (appServiceSku != 'B1') {
-  params: {
-    storageName: storage.name
-    principalId: staging!.identity.principalId
-    roleDefinitionId: blobContributorRoleId
-  }
-}
-
-output appUrl string = 'https://${app.properties.defaultHostName}'
-output blobCacheUrl string = '${storage.properties.primaryEndpoints.blob}${cacheContainer.name}/'
+output appUrl string = 'https://${app.properties.configuration.ingress.fqdn}'

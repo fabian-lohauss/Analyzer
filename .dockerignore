@@ -1,0 +1,9 @@
+**
+!src/
+!src/WdsfAnalyzer.Core/
+!src/WdsfAnalyzer.Core/**
+!src/WdsfAnalyzer.Web/
+!src/WdsfAnalyzer.Web/**
+**/bin/
+**/obj/
+**/App_Data/

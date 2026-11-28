@@ -1,12 +1,20 @@
 using System.Net;
+using Azure.Core;
 using Azure.Identity;
 using Azure.Storage.Blobs;
+using Microsoft.AspNetCore.DataProtection;
 using WdsfAnalyzer.Core;
 using WdsfAnalyzer.Web;
 
 var builder = WebApplication.CreateBuilder(args);
+var ingressTerminatesHttps = builder.Configuration.GetValue<bool>("Ingress:TerminatesHttps");
 
 builder.Services.AddRazorPages();
+if (ingressTerminatesHttps)
+{
+    builder.Services.AddAntiforgery(options => options.Cookie.SecurePolicy = CookieSecurePolicy.Always);
+}
+
 builder.Services.AddHealthChecks();
 builder.Services.AddSingleton<WdsfProfileParser>();
 builder.Services.AddSingleton<WdsfResultsParser>();
@@ -14,30 +22,33 @@ builder.Services.AddSingleton<WdsfMarksParser>();
 builder.Services.AddSingleton<WdsfFinalParser>();
 builder.Services.AddSingleton<WdsfScoresParser>();
 builder.Services.AddSingleton<WdsfCoupleParser>();
-builder.Services.AddSingleton<IWdsfPageCache>(services =>
+var storageServiceUri = builder.Configuration["Storage:ServiceUri"];
+if (!string.IsNullOrEmpty(storageServiceUri))
 {
-    var configuration = services.GetRequiredService<IConfiguration>();
-    if (Uri.TryCreate(configuration["Storage:ServiceUri"], UriKind.Absolute, out var serviceUri))
-    {
-        return new BlobWdsfPageCache(serviceUri, configuration["Storage:ContainerName"] ?? "cache");
-    }
+    var serviceUri = new Uri(storageServiceUri, UriKind.Absolute);
+    var clientId = builder.Configuration["Storage:ManagedIdentityClientId"];
+    TokenCredential credential = string.IsNullOrWhiteSpace(clientId)
+        ? new DefaultAzureCredential()
+        : new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(clientId));
+    var blobService = new BlobServiceClient(serviceUri, credential);
+    var cacheContainer = blobService.GetBlobContainerClient(builder.Configuration["Storage:ContainerName"] ?? "cache");
+    builder.Services.AddSingleton<IWdsfPageCache>(new BlobWdsfPageCache(cacheContainer));
+    builder.Services.AddSingleton<IWdsfAnalysisCache>(new BlobWdsfAnalysisCache(cacheContainer));
 
-    var environment = services.GetRequiredService<IWebHostEnvironment>();
-    return new FileWdsfPageCache(Path.Combine(environment.ContentRootPath, "App_Data", "cache"));
-});
-builder.Services.AddSingleton<IWdsfAnalysisCache>(services =>
+    if (builder.Configuration["Storage:DataProtectionContainerName"] is { Length: > 0 } keyContainerName)
+    {
+        var keyContainer = blobService.GetBlobContainerClient(keyContainerName);
+        builder.Services.AddDataProtection()
+            .SetApplicationName("WdsfAnalyzer")
+            .PersistKeysToAzureBlobStorage(keyContainer.GetBlobClient("keys.xml"));
+    }
+}
+else
 {
-    var configuration = services.GetRequiredService<IConfiguration>();
-    if (Uri.TryCreate(configuration["Storage:ServiceUri"], UriKind.Absolute, out var serviceUri))
-    {
-        var containerName = configuration["Storage:ContainerName"] ?? "cache";
-        var container = new BlobServiceClient(serviceUri, new DefaultAzureCredential()).GetBlobContainerClient(containerName);
-        return new BlobWdsfAnalysisCache(container);
-    }
-
-    var environment = services.GetRequiredService<IWebHostEnvironment>();
-    return new FileWdsfAnalysisCache(Path.Combine(environment.ContentRootPath, "App_Data", "cache"));
-});
+    var cachePath = Path.Combine(builder.Environment.ContentRootPath, "App_Data", "cache");
+    builder.Services.AddSingleton<IWdsfPageCache>(new FileWdsfPageCache(cachePath));
+    builder.Services.AddSingleton<IWdsfAnalysisCache>(new FileWdsfAnalysisCache(cachePath));
+}
 builder.Services.AddSingleton<WdsfAnalysisSource>(services =>
 {
     var handler = new HttpClientHandler
@@ -64,13 +75,26 @@ builder.Services.AddSingleton<IWdsfAnalysisSource>(services =>
 
 var app = builder.Build();
 
+if (ingressTerminatesHttps)
+{
+    // Container Apps enforces HTTPS externally. Do not trust client-supplied forwarding headers.
+    app.Use((context, next) =>
+    {
+        context.Request.Scheme = "https";
+        return next(context);
+    });
+}
+
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error");
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
+if (!ingressTerminatesHttps)
+{
+    app.UseHttpsRedirection();
+}
 
 app.UseRouting();
 

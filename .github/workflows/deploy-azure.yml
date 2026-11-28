@@ -8,10 +8,15 @@ on:
 permissions:
   contents: read
   id-token: write
+  packages: write
 
 concurrency:
   group: azure-production
   cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   build-and-deploy:
@@ -24,14 +29,23 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Restore
-        run: dotnet restore WdsfAnalyzer.slnx
-
       - name: Test
-        run: dotnet test WdsfAnalyzer.slnx --configuration Release --no-restore
+        run: dotnet test --configuration Release
 
-      - name: Publish
-        run: dotnet publish src/WdsfAnalyzer.Web/WdsfAnalyzer.Web.csproj --configuration Release --no-restore --output publish
+      - name: Validate deployment configuration
+        env:
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          APP_NAME: ${{ vars.AZURE_APP_NAME }}
+          STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT_NAME }}
+          GHCR_USERNAME: ${{ vars.GHCR_PULL_USERNAME }}
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+        run: |
+          for name in RESOURCE_GROUP APP_NAME STORAGE_ACCOUNT GHCR_USERNAME GHCR_PULL_TOKEN; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing deployment configuration: $name. See docs/azure-deployment.md."
+              exit 1
+            fi
+          done
 
       - name: Sign in to Azure
         uses: azure/login@v3
@@ -40,44 +54,71 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Reset interrupted slot swap
-        continue-on-error: true
+      - name: Build and publish private image
+        id: image
+        env:
+          GHCR_PUSH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          app_id=$(az webapp show \
-            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
-            --name "${{ vars.AZURE_APP_NAME }}" \
-            --query id \
-            --output tsv 2>/dev/null) || true
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          metadata=$(mktemp)
+          trap 'rm -f "$metadata"; docker logout ghcr.io >/dev/null' EXIT
+          printf '%s' "$GHCR_PUSH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx build --platform linux/amd64 --push --tag "$image:$tag" \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --metadata-file "$metadata" .
+          digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
+          echo "ref=$image@$digest" >> "$GITHUB_OUTPUT"
+          echo "Published image: \`$image@$digest\`" >> "$GITHUB_STEP_SUMMARY"
 
-          if [[ -z "$app_id" ]] || ! az resource show --ids "$app_id/slots/staging" >/dev/null 2>&1; then
-            echo "No existing staging slot; skipping swap reset."
-            exit 0
-          fi
-
-          az webapp deployment slot swap \
-            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
-            --name "${{ vars.AZURE_APP_NAME }}" \
-            --slot staging \
-            --target-slot production \
-            --action reset
-
-      - name: Provision Azure resources
+      - name: Deploy Container App
+        id: deploy
+        env:
+          RESOURCE_GROUP: ${{ vars.AZURE_RESOURCE_GROUP }}
+          APP_NAME: ${{ vars.AZURE_APP_NAME }}
+          STORAGE_ACCOUNT: ${{ vars.AZURE_STORAGE_ACCOUNT_NAME }}
+          GHCR_USERNAME: ${{ vars.GHCR_PULL_USERNAME }}
+          GHCR_PULL_TOKEN: ${{ secrets.GHCR_PULL_TOKEN }}
+          IMAGE_REF: ${{ steps.image.outputs.ref }}
         run: |
-          az deployment group create \
-            --name main \
-            --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" \
+          umask 077
+          parameters=$(mktemp --suffix=.json)
+          trap 'rm -f "$parameters"' EXIT
+          jq -n '{
+            "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+            contentVersion: "1.0.0.0",
+            parameters: {
+              appName: {value: env.APP_NAME},
+              storageAccountName: {value: env.STORAGE_ACCOUNT},
+              image: {value: env.IMAGE_REF},
+              registryUsername: {value: env.GHCR_USERNAME},
+              registryPassword: {value: env.GHCR_PULL_TOKEN}
+            }
+          }' > "$parameters"
+          url=$(az deployment group create \
+            --name "container-app-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+            --resource-group "$RESOURCE_GROUP" \
+            --mode Incremental \
             --template-file infra/main.bicep \
-            --parameters appName="${{ vars.AZURE_APP_NAME }}"
+            --parameters "@$parameters" \
+            --query 'properties.outputs.appUrl.value' --output tsv \
+            --only-show-errors)
+          test -n "$url"
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+          echo "App URL: $url" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Deploy staging slot
-        uses: azure/webapps-deploy@v3.0.8
-        with:
-          app-name: ${{ vars.AZURE_APP_NAME }}
-          slot-name: staging
-          package: publish
-
-      - name: Verify staging slot
-        run: curl --fail --retry 12 --retry-delay 10 --retry-all-errors "https://${{ vars.AZURE_APP_NAME }}-staging.azurewebsites.net/health"
-
-      - name: Swap into production
-        run: az webapp deployment slot swap --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" --name "${{ vars.AZURE_APP_NAME }}" --slot staging --target-slot production
+      - name: Verify the deployed app
+        env:
+          APP_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          curl --fail-with-body --silent --show-error --retry 6 --retry-all-errors --max-time 60 "$APP_URL/health"
+          # Rendering the form exercises the private Blob-backed antiforgery key ring.
+          page=$(mktemp)
+          trap 'rm -f "$page"' EXIT
+          curl --fail-with-body --silent --show-error --retry 6 --retry-all-errors --max-time 60 \
+            --output "$page" "$APP_URL/"
+          if ! grep -q 'name="__RequestVerificationToken"' "$page"; then
+            echo "::error::The landing page did not render an antiforgery token."
+            exit 1
+          fi
