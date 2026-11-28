@@ -120,6 +120,9 @@ public sealed class WdsfAnalysisSourceTests
         Assert.Equal(60m, summary.CompetitionValues["1"].PreliminarySupport);
         Assert.Equal(78.4m, summary.CompetitionValues["2"].FinalSupport);
         Assert.Equal(64m, summary.CompetitionValues["3"].FinalSupport);
+        var absoluteDetail = Assert.Single(summary.CompetitionValues["3"].Details);
+        Assert.Equal(5m, absoluteDetail.PublishedAbsoluteScore);
+        Assert.Equal(2m, absoluteDetail.JudgeValue);
         Assert.Equal(-1m, summary.CompetitionValues["3"].FinalDeviation);
         Assert.Equal(202.4m / 3m, summary.OverallSupport);
     }

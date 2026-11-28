@@ -23,14 +23,30 @@ public class IndexModel(IWdsfAnalysisSource analysisSource, IWdsfAthleteLookup a
 
     public CoupleAnalysis? Analysis { get; private set; }
     public string? LoadError { get; private set; }
+    public string? SelectedCompetitionId { get; private set; }
+    public bool CompetitionUnavailable { get; private set; }
 
-    public void OnGet(string? min)
+    public void OnGet(string? min, string? coverageStart)
     {
         Min = min ?? DefaultMin;
-        CoverageStart = DefaultCoverageStart();
+        CoverageStart = coverageStart is not null && TryParseCoverageStart(coverageStart, out _)
+            ? coverageStart
+            : DefaultCoverageStart();
     }
 
-    public async Task<IActionResult> OnPostAsync(bool refresh = false, CancellationToken cancellationToken = default)
+    public Task<IActionResult> OnGetResultsAsync(string? min, string? coverageStart, string? competitionId, CancellationToken cancellationToken)
+    {
+        Min = min ?? "";
+        CoverageStart = coverageStart ?? "";
+        if (Min.Length != 8 || !Min.All(char.IsAsciiDigit))
+            ModelState.AddModelError(nameof(Min), "A MIN contains eight digits.");
+        return LoadAnalysisAsync(false, competitionId, cancellationToken);
+    }
+
+    public Task<IActionResult> OnPostAsync(bool refresh = false, CancellationToken cancellationToken = default) =>
+        LoadAnalysisAsync(refresh, null, cancellationToken);
+
+    private async Task<IActionResult> LoadAnalysisAsync(bool refresh, string? competitionId, CancellationToken cancellationToken)
     {
         if (!TryParseCoverageStart(out var coverageStart) || !ModelState.IsValid)
         {
@@ -40,6 +56,14 @@ public class IndexModel(IWdsfAnalysisSource analysisSource, IWdsfAthleteLookup a
         try
         {
             Analysis = await analysisSource.LoadAsync(Min, coverageStart, refresh, cancellationToken);
+            if (competitionId is not null)
+            {
+                var hasMarks = Analysis.Judges?.Any(judge => judge.CompetitionValues.ContainsKey(competitionId)) == true;
+                SelectedCompetitionId = hasMarks
+                    ? Analysis.Competitions.FirstOrDefault(entry => entry.Id == competitionId)?.Id
+                    : null;
+                CompetitionUnavailable = SelectedCompetitionId is null;
+            }
         }
         catch (Exception exception) when (exception is WdsfDataException or HttpRequestException or TaskCanceledException)
         {
@@ -74,17 +98,19 @@ public class IndexModel(IWdsfAnalysisSource analysisSource, IWdsfAthleteLookup a
         return Partial("_CellDetail", new CellDetailViewModel(judge.Name, competition, value));
     }
 
-    public async Task<IActionResult> OnGetAthleteLookupAsync(string? name, CancellationToken cancellationToken)
+    public async Task<IActionResult> OnGetAthleteLookupAsync(string? name, int? pageNumber, CancellationToken cancellationToken)
     {
         name = name?.Trim();
         if (name is null || name.Length is < 2 or > 100)
             return ProblemResponse(StatusCodes.Status400BadRequest, "Enter between 2 and 100 characters.");
+        if (ModelState["pageNumber"]?.Errors.Count > 0 || pageNumber is <= 0 or int.MaxValue)
+            return ProblemResponse(StatusCodes.Status400BadRequest, "Enter a valid search page number.");
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            return new JsonResult(await athleteLookup.FindByNameAsync(name, timeout.Token));
+            return new JsonResult(await athleteLookup.FindByNameAsync(name, pageNumber ?? 1, timeout.Token));
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or WdsfDataException ||
             exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
@@ -103,7 +129,7 @@ public class IndexModel(IWdsfAnalysisSource analysisSource, IWdsfAthleteLookup a
 
     public string MaximumCoverageMonth => DateTime.UtcNow.ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
-    private static string DefaultCoverageStart() =>
+    internal static string DefaultCoverageStart() =>
         new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1).AddYears(-2).ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
     private bool TryParseCoverageStart(out DateOnly coverageStart)
@@ -118,7 +144,7 @@ public class IndexModel(IWdsfAnalysisSource analysisSource, IWdsfAthleteLookup a
         return false;
     }
 
-    private static bool TryParseCoverageStart(string value, out DateOnly coverageStart)
+    internal static bool TryParseCoverageStart(string value, out DateOnly coverageStart)
     {
         var maximum = new DateTime(DateTime.UtcNow.Year, DateTime.UtcNow.Month, 1);
         if (DateTime.TryParseExact(value, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) && parsed <= maximum)

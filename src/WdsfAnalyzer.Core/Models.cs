@@ -119,7 +119,8 @@ public sealed record JudgeRoundDetail(
     decimal ReferenceValue,
     decimal JudgeValue,
     JudgeValueKind Kind,
-    bool IncludedInScore = false);
+    bool IncludedInScore = false,
+    decimal? PublishedAbsoluteScore = null);
 
 public sealed record JudgeSummary(
     string Name,

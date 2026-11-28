@@ -20,6 +20,13 @@ public sealed partial class WdsfCoupleParser
         return partnership with { ManMin = manMin, LadyMin = ladyMin };
     }
 
+    internal static string? ManMin(string html)
+    {
+        var document = new HtmlDocument();
+        document.LoadHtml(html);
+        return Min(document, "Man");
+    }
+
     private static string? Min(HtmlDocument document, string term)
     {
         var termNode = (document.DocumentNode.SelectNodes("//dt") ?? Enumerable.Empty<HtmlNode>())

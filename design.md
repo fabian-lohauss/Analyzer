@@ -256,6 +256,14 @@ The primary judge overview should be a matrix with one row per adjudicator. Comp
 
 The results page puts the couple, coverage, and analysis controls in one compact toolbar above the matrix. MIN, coverage month, and refresh remain visible; on narrow screens the toolbar stacks and the judge list uses the mobile cards.
 
+**Compare couples** is a separate view for two to four couples with one coverage month. The couple columns contain the MIN/name picker and sort controls. **Compare at this event** in Competition history carries the first couple and exact event into this view and opens the second-column picker. In a single-event view the picker lists the published WDSF standings, skips already selected couples, and applies a choice immediately without changing the event. The app resolves the MIN only for the chosen pair and verifies that the active pairing matches the standings. Name/MIN lookup remains available. The comparison intersects WDSF competition IDs across all selected couples and can show all shared events or one selected event. Official published places appear above the judge rows for one event; the aggregate view provides places by event and does not average them. For each judge, only events in the current view with a usable last-round score for every selected couple contribute; these events count equally. The aggregate table also shows how many of the total shared events count toward each judge's scores, with preliminary/final counts per couple. Score formulas are unchanged.
+
+A soft background behind the percentage marks the unique highest Support in each adjudicator row. Ties at the displayed precision are unmarked; official places are not highlighted.
+
+Selecting a competition in the single-couple judge matrix (desktop or mobile) reveals **Compare at this event** beside that selection. The return link reopens the loaded single-couple matrix with the first couple, coverage month, and selected event intact. An aggregate comparison returns to the unfiltered matrix.
+
+For a selected event, each Support cell also shows the adjudicator's published marks for the round that contributed to that score, with each mark below its dance abbreviation: dance ranks in skating finals, published scores in absolute-score finals, or recall marks/totals in preliminary rounds. Single-event cells omit the repeated P/F labels; the comparison does not restrict couples by round. The all-events view shows preliminary and final event counts rather than combining the published marks.
+
 Recommended fixed columns:
 
 - Adjudicator
@@ -458,7 +466,7 @@ Suggested configuration values:
 The first usable version should include:
 
 - MIN input field
-- Find by name opens a WDSF athlete picker. It lists up to eight active directory matches with country and the MIN from each public profile. Selecting a match fills the MIN without changing the coverage month or starting analysis.
+- Find by name opens a WDSF athlete picker. It shows active directory matches in pages of up to eight, with country and the MIN from each public profile. Selecting a match fills the MIN without changing the coverage month or starting analysis.
 - Current partnership resolution
 - Competition extraction from the official WDSF couple page
 - Filtering from `2024-01-01` onward

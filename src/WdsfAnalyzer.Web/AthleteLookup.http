@@ -3,5 +3,8 @@
 ### Find active athletes by name
 GET {{baseUrl}}/?handler=AthleteLookup&name=Lohauss
 
+### Continue a broad search on the next WDSF results page
+GET {{baseUrl}}/?handler=AthleteLookup&name=Peter&pageNumber=2
+
 ### Reject a query that is too short
 GET {{baseUrl}}/?handler=AthleteLookup&name=L

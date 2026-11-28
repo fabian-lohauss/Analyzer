@@ -18,15 +18,30 @@
 
 const athleteLookup = document.querySelector('[data-athlete-lookup]');
 if (athleteLookup && typeof athleteLookup.showModal === 'function') {
-	const trigger = document.querySelector('[data-athlete-lookup-open]');
-	const minInput = document.querySelector('.min-form [name="Min"]');
+	const triggers = document.querySelectorAll('[data-athlete-lookup-open]');
+	let trigger;
+	let minInput;
 	const form = athleteLookup.querySelector('[data-athlete-lookup-form]');
 	const status = athleteLookup.querySelector('[data-athlete-lookup-status]');
 	const results = athleteLookup.querySelector('[data-athlete-lookup-results]');
+	const pages = athleteLookup.querySelector('[data-athlete-lookup-pages]');
+	const previous = pages.querySelector('[data-athlete-lookup-previous]');
+	const next = pages.querySelector('[data-athlete-lookup-next]');
+	const pageLabel = pages.querySelector('[data-athlete-lookup-page]');
 	let request;
+	let currentPage = 1;
+	let currentName = '';
 
-	trigger.hidden = false;
-	trigger.addEventListener('click', () => athleteLookup.showModal());
+	for (const button of triggers) {
+		const input = button.closest('.min-entry')?.querySelector('input');
+		if (!input) continue;
+		button.hidden = false;
+		button.addEventListener('click', () => {
+			trigger = button;
+			minInput = input;
+			athleteLookup.showModal();
+		});
+	}
 	athleteLookup.querySelector('[data-athlete-lookup-close]').addEventListener('click', () => athleteLookup.close());
 	athleteLookup.addEventListener('close', () => {
 		request?.abort();
@@ -34,12 +49,11 @@ if (athleteLookup && typeof athleteLookup.showModal === 'function') {
 		athleteLookup.returnValue = '';
 	});
 
-	form.addEventListener('submit', async (event) => {
-		event.preventDefault();
-		const name = form.elements.namedItem('name').value.trim();
+	const search = async (name, page) => {
 		request?.abort();
-		results.replaceChildren();
 		if (name.length < 2) {
+			pages.hidden = true;
+			results.replaceChildren();
 			status.textContent = 'Enter at least two characters.';
 			return;
 		}
@@ -48,15 +62,23 @@ if (athleteLookup && typeof athleteLookup.showModal === 'function') {
 		request = controller;
 		const url = new URL(form.action);
 		url.searchParams.set('name', name);
+		url.searchParams.set('pageNumber', page);
 		status.textContent = 'Searching WDSF…';
 		try {
 			const response = await fetch(url, { signal: controller.signal });
 			if (!response.ok) throw new Error('Athlete lookup failed');
-			const matches = await response.json();
+			const { matches, hasMore } = await response.json();
 			if (controller.signal.aborted) return;
+			currentName = name;
+			currentPage = page;
+			results.replaceChildren();
+			pages.hidden = page === 1 && !hasMore;
+			previous.disabled = page === 1;
+			next.disabled = !hasMore;
+			pageLabel.textContent = `Page ${page}`;
 			status.textContent = matches.length
-				? 'Choose an athlete to use their MIN. If needed, narrow your search with a full name.'
-				: 'No active athletes found. Try a surname or a different spelling.';
+				? 'Choose an athlete to use their MIN.'
+				: page > 1 ? 'No more matches. Go back to the previous page.' : 'No active athletes found. Try a surname or a different spelling.';
 			for (const match of matches) {
 				const item = document.createElement('li');
 				const button = document.createElement('button');
@@ -65,6 +87,7 @@ if (athleteLookup && typeof athleteLookup.showModal === 'function') {
 				button.textContent = `${match.name} · ${match.country} · MIN ${match.min}`;
 				button.addEventListener('click', () => {
 					minInput.value = match.min;
+					minInput.dispatchEvent(new Event('input', { bubbles: true }));
 					athleteLookup.close('selected');
 				});
 				item.append(button);
@@ -73,7 +96,89 @@ if (athleteLookup && typeof athleteLookup.showModal === 'function') {
 		} catch {
 			if (!controller.signal.aborted) status.textContent = 'WDSF lookup is temporarily unavailable. Try again or open the directory below.';
 		}
+	};
+	form.addEventListener('submit', (event) => {
+		event.preventDefault();
+		search(form.elements.namedItem('name').value.trim(), 1);
 	});
+	previous.addEventListener('click', () => search(currentName, currentPage - 1));
+	next.addEventListener('click', () => search(currentName, currentPage + 1));
+}
+
+const comparison = document.querySelector('[data-couple-comparison]');
+if (comparison) {
+	const add = comparison.querySelector('[data-comparison-add]');
+	const pending = comparison.querySelector('[data-comparison-pending]');
+	const competition = comparison.querySelector('select[name="CompetitionId"]');
+	const headers = [...comparison.querySelectorAll('th[data-comparison-slot]')];
+	const columns = new Map(headers.map(header => [
+		header, [...comparison.querySelectorAll(`[data-comparison-slot="${header.dataset.comparisonSlot}"]`)]
+	]));
+	const updateAdd = () => { add.hidden = !headers.some(header => header.hidden); };
+	const showColumn = (header, visible) => {
+		for (const cell of columns.get(header)) cell.hidden = !visible;
+		updateAdd();
+	};
+	let hasEdits = false;
+	const selectionChanged = () => {
+		hasEdits = true;
+		pending.hidden = false;
+	};
+	competition?.addEventListener('change', () => {
+		const needsUpdate = competition.value !== competition.dataset.appliedEvent;
+		for (const panel of comparison.querySelectorAll('[data-comparison-standings]')) panel.hidden = needsUpdate;
+		pending.hidden = !needsUpdate && !hasEdits;
+	});
+	add.addEventListener('click', () => {
+		const header = headers.find(cell => cell.hidden);
+		if (!header) return;
+		showColumn(header, true);
+		header.querySelector('details').open = true;
+		(header.querySelector('[data-comparison-standings]:not([hidden]) button') ??
+			header.querySelector('.comparison-manual summary') ?? header.querySelector('input')).focus();
+	});
+	for (const header of headers) {
+		const input = header.querySelector('input');
+		input.addEventListener('input', selectionChanged);
+		const remove = header.querySelector('[data-comparison-remove]');
+		if (!remove) continue;
+		remove.hidden = false;
+		remove.addEventListener('click', () => {
+			if (input.value) selectionChanged();
+			input.value = '';
+			header.querySelector('details').open = false;
+			showColumn(header, false);
+			add.focus();
+		});
+	}
+	comparison.querySelector('[name="CoverageStart"]').addEventListener('change', selectionChanged);
+	updateAdd();
+
+	const body = comparison.querySelector('[data-comparison-judges]');
+	const rows = Array.from(body.rows, row => ({
+		row,
+		name: row.dataset.comparisonJudge,
+		count: Number(row.dataset.matchedCount),
+		scores: Array.from(row.querySelectorAll('[data-compared-score]'), cell => Number(cell.dataset.comparedScore))
+	}));
+	const sortButtons = [...comparison.querySelectorAll('[data-comparison-sort]')];
+	for (const button of sortButtons) {
+		button.addEventListener('click', () => {
+			const key = button.dataset.comparisonSort;
+			const direction = button.closest('th').getAttribute('aria-sort') === 'descending' ||
+				(key === 'name' && !button.closest('th').hasAttribute('aria-sort')) ? 1 : -1;
+			rows.sort((left, right) => direction * (key === 'name' ? left.name.localeCompare(right.name) :
+				key === 'coverage' ? left.count - right.count : left.scores[key] - right.scores[key]) ||
+				left.name.localeCompare(right.name));
+			for (const { row } of rows) body.append(row);
+			for (const candidate of sortButtons) {
+				candidate.closest('th').removeAttribute('aria-sort');
+				candidate.querySelector('[aria-hidden]').textContent = '';
+			}
+			button.closest('th').setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
+			button.querySelector('[aria-hidden]').textContent = direction === 1 ? '↑' : '↓';
+		});
+	}
 }
 
 const matrix = document.querySelector('.judge-matrix');
@@ -86,6 +191,8 @@ if (matrix) {
 		const judgeLabel = filterBar?.querySelector('[data-judge-filter-label]');
 		const competitionStatus = filterBar?.querySelector('[data-competition-filter-status]');
 		const competitionLabel = filterBar?.querySelector('[data-competition-filter-label]');
+		const compareLinks = [...document.querySelectorAll('[data-matrix-compare]')]
+			.map(link => ({ link, baseUrl: link.href }));
 		const judgeButtons = [...matrix.querySelectorAll('[data-judge-filter]')];
 		const competitionButtons = [...matrix.querySelectorAll('[data-competition-filter]')];
 		const sortButtons = [...document.querySelectorAll('[data-matrix-sort]')];
@@ -96,6 +203,7 @@ if (matrix) {
 		const detailCloseButton = detailPopover?.querySelector('[data-cell-detail-close]');
 		let activeJudgeRow = null;
 		let activeCompetitionId = null;
+		let syncMobileCompetition = () => {};
 		let activeSort = 'overall';
 		let nameSortDirection = 1;
 		let pinnedDetailButton = null;
@@ -221,12 +329,19 @@ if (matrix) {
 				: sortValue);
 		};
 
-		const selectCompetition = (button) => {
-			const competitionId = button.dataset.competitionFilter;
-			activeCompetitionId = activeCompetitionId === competitionId ? null : competitionId;
+		const setCompetition = (competitionId) => {
+			const button = competitionButtons.find(candidate => candidate.dataset.competitionFilter === competitionId);
+			activeCompetitionId = button?.dataset.competitionFilter ?? null;
 			competitionButtons.forEach((candidate) => candidate.setAttribute('aria-pressed', String(candidate.dataset.competitionFilter === activeCompetitionId)));
-			competitionLabel.textContent = activeCompetitionId ? button.dataset.filterLabel : '';
+			competitionLabel.textContent = button?.dataset.filterLabel ?? '';
+			for (const { link, baseUrl } of compareLinks) {
+				const url = new URL(baseUrl);
+				if (activeCompetitionId) url.searchParams.set('competitionId', activeCompetitionId);
+				link.href = url.href;
+				link.hidden = !activeCompetitionId;
+			}
 			applyFilters();
+			syncMobileCompetition(activeCompetitionId ?? '');
 		};
 
 		const selectJudge = (button) => {
@@ -237,7 +352,8 @@ if (matrix) {
 			applyFilters();
 		};
 
-		competitionButtons.forEach((button) => button.addEventListener('click', () => selectCompetition(button)));
+		competitionButtons.forEach((button) => button.addEventListener('click', () =>
+			setCompetition(activeCompetitionId === button.dataset.competitionFilter ? null : button.dataset.competitionFilter)));
 		judgeButtons.forEach((button) => button.addEventListener('click', () => selectJudge(button)));
 		sortButtons.forEach((button) => button.addEventListener('click', () => {
 			if (button.dataset.matrixSort === 'name' && activeSort === 'name') nameSortDirection *= -1;
@@ -274,11 +390,7 @@ if (matrix) {
 		});
 		document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && openDetailButton) closeDetail(true); });
 		window.addEventListener('resize', () => { if (openDetailButton) positionDetail(openDetailButton); });
-		filterBar?.querySelector('[data-competition-filter-clear]')?.addEventListener('click', () => {
-			activeCompetitionId = null;
-			competitionButtons.forEach((button) => button.setAttribute('aria-pressed', 'false'));
-			applyFilters();
-		});
+		filterBar?.querySelector('[data-competition-filter-clear]')?.addEventListener('click', () => setCompetition(null));
 		filterBar?.querySelector('[data-judge-filter-clear]')?.addEventListener('click', () => {
 			activeJudgeRow = null;
 			judgeButtons.forEach((button) => button.setAttribute('aria-pressed', 'false'));
@@ -352,7 +464,8 @@ if (matrix) {
 			});
 			search.addEventListener('input', updateCards);
 			sort.addEventListener('change', updateCards);
-			competitionFilter.addEventListener('change', () => {
+			syncMobileCompetition = (competitionId) => {
+				competitionFilter.value = competitionId;
 				if (competitionFilter.value) {
 					if (sort.value !== 'competition') originalSort.value = sort.value;
 					competitionSortOption.hidden = false;
@@ -362,8 +475,8 @@ if (matrix) {
 					sort.value = originalSort.value;
 				}
 				updateCards();
-			});
-			updateCards();
+			};
+			competitionFilter.addEventListener('change', () => setCompetition(competitionFilter.value));
 		}
-		applyFilters();
+		setCompetition(matrix.dataset.initialCompetition);
 	}

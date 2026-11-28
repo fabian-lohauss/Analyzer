@@ -1,0 +1,257 @@
+@page
+@model CompareModel
+@using System.Globalization
+@using WdsfAnalyzer.Core
+@{
+    ViewData["Title"] = "Compare couples";
+    ViewData["PageClass"] = "analysis-results";
+    var comparison = Model.Comparison;
+    var events = comparison?.SharedCompetitions ?? [];
+    var judges = comparison?.Judges ?? [];
+    var selected = Model.SelectedEvent;
+    var listedCouples = Model.EventCouples.Where(couple => !Model.SelectedCoupleIds.Contains(couple.Id)).ToArray();
+    var showCoverage = selected is null && events.Count > 1;
+    var slots = Math.Clamp(Model.Mins.FindLastIndex(min => !string.IsNullOrWhiteSpace(min)) + 1, 2, CompareModel.MaxCouples);
+    string EventLabel(CompetitionEntry entry) => $"{entry.Location.Split(',')[0]} · {entry.Date:d MMM yyyy}";
+    string SupportLabel(decimal score) => score.ToString("0.#");
+    string DanceLabel(string? dance) => dance?.ToUpperInvariant() switch
+    {
+        "WALTZ" => "W", "TANGO" => "T", "VIENNESE WALTZ" => "VW", "SLOW FOXTROT" => "SF", "QUICKSTEP" => "Q",
+        "SAMBA" => "S", "CHA CHA CHA" => "CC", "RUMBA" => "R", "PASO DOBLE" => "PD", "JIVE" => "J",
+        _ => dance ?? "Total"
+    };
+    void MinEditor(string inputId, int index, string? min)
+    {
+        <div class="min-entry">
+            <div class="min-entry-heading">
+                <label for="@inputId">Couple @(index + 1) MIN</label>
+                <button type="button" class="athlete-lookup-trigger" data-athlete-lookup-open hidden>Find by name</button>
+            </div>
+            <input id="@inputId" name="Mins" value="@min" inputmode="numeric" pattern="[0-9]{8}" maxlength="8" autocomplete="off" />
+        </div>
+    }
+}
+
+<form method="post" class="comparison-form" data-analysis-form data-couple-comparison>
+    <div class="comparison-toolbar">
+        <div>
+            <a asp-page="/Index" asp-page-handler="@(Model.Mins.FirstOrDefault() is null ? null : "Results")"
+               asp-route-min="@Model.Mins.FirstOrDefault()" asp-route-coverageStart="@Model.CoverageStart"
+               asp-route-competitionId="@selected?.Id">← Single-couple analysis</a>
+            <h1>Compare couples</h1>
+        </div>
+        <label asp-for="CoverageStart">Coverage from
+            <input asp-for="CoverageStart" type="month" max="@Model.MaximumCoverageMonth" required />
+        </label>
+        @if (events.Count > 1)
+        {
+            <label for="comparison-event">Competition
+                <select id="comparison-event" name="CompetitionId" data-applied-event="@selected?.Id">
+                    <option value="">All @events.Count shared events</option>
+                    @foreach (var entry in events)
+                    {
+                        <option value="@entry.Id" selected="@(selected?.Id == entry.Id)">@EventLabel(entry) · @entry.AgeClass @entry.Discipline</option>
+                    }
+                </select>
+            </label>
+        }
+        else if (selected is not null)
+        {
+            <input type="hidden" name="CompetitionId" value="@selected.Id" />
+            <a class="comparison-event-link" href="@selected.ResultsUrl" target="_blank" rel="noopener">@EventLabel(selected) ↗</a>
+        }
+        <button type="submit">@(comparison is null ? "Compare" : "Update comparison")</button>
+    </div>
+    @if (!ViewData.ModelState.IsValid)
+    {
+        <div asp-validation-summary="All" class="field-error" role="alert"></div>
+    }
+    <p data-comparison-pending hidden role="status">Selection changed. Update the comparison to see the new scores.</p>
+
+    <div class="table-shell comparison-shell" tabindex="0" role="region" aria-label="Side-by-side adjudicator support">
+        <table class="comparison-table">
+            <thead>
+                <tr>
+                    <th scope="col" aria-sort="@(judges.Count > 0 ? "ascending" : null)">
+                        @if (judges.Count > 0)
+                        {
+                            <button type="button" class="column-sort-button" data-comparison-sort="name">Adjudicator <span aria-hidden="true">↑</span></button>
+                        }
+                        else
+                        {
+                            <span>Adjudicator</span>
+                        }
+                        <button type="button" class="athlete-lookup-trigger comparison-add" data-comparison-add hidden>+ Add couple</button>
+                    </th>
+                    @if (showCoverage)
+                    {
+                        <th scope="col"><button type="button" class="column-sort-button" data-comparison-sort="coverage">Events scored <span aria-hidden="true"></span></button></th>
+                    }
+                    @for (var index = 0; index < CompareModel.MaxCouples; index++)
+                    {
+                        var couple = Model.Couples.ElementAtOrDefault(index);
+                        var min = Model.Mins.ElementAtOrDefault(index);
+                        var inputId = $"couple-min-{index + 1}";
+                        <th scope="col" data-comparison-slot="@index" hidden="@(index >= slots)">
+                            @if (couple is not null)
+                            {
+                                <button type="button" class="column-sort-button" data-comparison-sort="@index" aria-label="Sort by @couple.Athlete.Name and @couple.Partnership!.PartnerName support">
+                                    <span>@couple.Athlete.Name / @couple.Partnership!.PartnerName</span><span aria-hidden="true"></span>
+                                </button>
+                            }
+                            <details class="comparison-couple-editor" open="@(index == 1 && comparison is null && selected is not null)">
+                                <summary>@(couple is not null ? "Change" : string.IsNullOrWhiteSpace(min) ? "Select couple" : $"MIN {min}")</summary>
+                                @if (selected is not null && Model.EventCouples.Count > 0)
+                                {
+                                    <div class="comparison-standings" data-comparison-standings>
+                                        <p>Pick from @EventLabel(selected)</p>
+                                        @if (listedCouples.Length == 0)
+                                        {
+                                            <p>All listed couples are already selected.</p>
+                                        }
+                                        else
+                                        {
+                                            <ul aria-label="Official standings">
+                                                @foreach (var ranked in listedCouples)
+                                                {
+                                                    <li><button type="submit" class="secondary-button" name="pickCouple" value="@index:@selected.Id:@ranked.Id">
+                                                        <strong>@ranked.Place</strong><span>@ranked.Name</span><small>@ranked.Country</small>
+                                                    </button></li>
+                                                }
+                                            </ul>
+                                        }
+                                    </div>
+                                    <details class="comparison-manual">
+                                        <summary>Find by name or MIN</summary>
+                                        @{ MinEditor(inputId, index, min); }
+                                    </details>
+                                }
+                                else
+                                {
+                                    MinEditor(inputId, index, min);
+                                }
+                                @if (index >= 2)
+                                {
+                                    <button type="button" class="athlete-lookup-trigger" data-comparison-remove hidden>Remove couple</button>
+                                }
+                            </details>
+                        </th>
+                    }
+                </tr>
+                @if (events.Count > 0 || selected is not null)
+                {
+                    <tr class="comparison-places">
+                        <th scope="row">Official @(selected is null ? "places" : "place")</th>
+                        @if (showCoverage) { <td></td> }
+                        @for (var index = 0; index < CompareModel.MaxCouples; index++)
+                        {
+                            var couple = Model.Couples.ElementAtOrDefault(index);
+                            <td data-comparison-slot="@index" hidden="@(index >= slots)">
+                                @if (couple is not null && selected is not null)
+                                {
+                                    <strong>@(couple.Competitions.FirstOrDefault(entry => entry.Id == selected.Id)?.Placement?.ToString() ?? "—")</strong>
+                                }
+                                else if (couple is not null)
+                                {
+                                    <details>
+                                        <summary>Places by event</summary>
+                                        <ul>
+                                            @foreach (var entry in events)
+                                            {
+                                                var place = couple.Competitions.FirstOrDefault(item => item.Id == entry.Id)?.Placement;
+                                                <li><a href="@entry.ResultsUrl" target="_blank" rel="noopener">@EventLabel(entry)</a>: <strong>@(place?.ToString() ?? "—")</strong></li>
+                                            }
+                                        </ul>
+                                    </details>
+                                }
+                            </td>
+                        }
+                    </tr>
+                }
+            </thead>
+            <tbody data-comparison-judges>
+                @foreach (var judge in judges)
+                {
+                    var highestLabel = SupportLabel(judge.Scores.Max(score => score.Support));
+                    var hasUniqueLeader = judge.Scores.Count(score => SupportLabel(score.Support) == highestLabel) == 1;
+                    <tr data-comparison-judge="@judge.Name" data-matched-count="@judge.MatchedCompetitionCount">
+                        <th scope="row">@judge.Name</th>
+                        @if (showCoverage) { <td>@judge.MatchedCompetitionCount of @events.Count</td> }
+                        @for (var index = 0; index < CompareModel.MaxCouples; index++)
+                        {
+                            var score = judge.Scores.ElementAtOrDefault(index);
+                            <td data-comparison-slot="@index" data-compared-score="@score?.Support.ToString(CultureInfo.InvariantCulture)" hidden="@(index >= slots)">
+                                @if (score is not null)
+                                {
+                                    var label = SupportLabel(score.Support);
+                                    var isLeader = hasUniqueLeader && label == highestLabel;
+                                    <strong class="@(isLeader ? "comparison-support-leader" : null)">@label%</strong>
+                                    @if (isLeader)
+                                    {
+                                        <span class="comparison-support-note">, highest Support in this row.</span>
+                                    }
+                                    @if (showCoverage)
+                                    {
+                                        <small>@score.PreliminaryCount P · @score.FinalCount F</small>
+                                    }
+                                    @if (score.PublishedMarks is { } marks)
+                                    {
+                                        <div class="comparison-published-marks">
+                                            @foreach (var mark in marks)
+                                            {
+                                                var preliminaryDance = mark.Kind == JudgeValueKind.Preliminary && mark.Dance is not null;
+                                                var number = preliminaryDance
+                                                    ? (mark.JudgeValue > 0 ? "+" : "−")
+                                                    : (mark.PublishedAbsoluteScore ?? mark.JudgeValue).ToString("0.##");
+                                                var kind = mark.PublishedAbsoluteScore.HasValue ? "judge score" : mark.Kind == JudgeValueKind.RelativeFinal
+                                                    ? "judge rank" : preliminaryDance ? "recall mark" : "recall total";
+                                                <span class="comparison-dance-mark" title="@(mark.Dance ?? mark.Round): @kind @number">
+                                                    <abbr title="@(mark.Dance ?? mark.Round)">@DanceLabel(mark.Dance)</abbr>
+                                                    <span>@number</span>
+                                                </span>
+                                            }
+                                        </div>
+                                    }
+                                }
+                            </td>
+                        }
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (comparison is null && selected is not null)
+    {
+        <p>Pick another couple to compare their scores at this event.</p>
+    }
+    else if (comparison is null)
+    {
+        <p>Select two to four couples, then choose Compare.</p>
+    }
+    else if (events.Count == 0)
+    {
+        <p class="notice">No shared competitions were found. Try an earlier coverage month or different couples.</p>
+    }
+    else if (judges.Count == 0)
+    {
+        <p class="notice">No judge has a last-round score for every selected couple in the same event in this view.</p>
+    }
+    else
+    {
+        <p class="comparison-caption">@events.Count shared @(events.Count == 1 ? "event" : "events") · @judges.Count @(judges.Count == 1 ? "judge" : "judges") in this view@if (showCoverage) { <text> · P = preliminary · F = final</text> } · <span class="comparison-support-leader">Highlight</span> = highest Support in row (ties unmarked)</p>
+        @if (selected is not null)
+        {
+            <p class="comparison-caption">Percentages show adjusted Support in finals. The line underneath shows the judge’s published marks for the round scored: ranks or scores in finals, recalls in preliminaries.</p>
+        }
+    }
+</form>
+
+<partial name="_AthleteLookup" />
+
+<div class="loading-layer" data-loading-layer hidden role="status" aria-live="polite">
+    <div class="loading-panel">
+        <span class="loading-indicator" aria-hidden="true"></span>
+        <strong>Comparing couples…</strong>
+        <span>Loading WDSF marks and matching shared competitions.</span>
+    </div>
+</div>

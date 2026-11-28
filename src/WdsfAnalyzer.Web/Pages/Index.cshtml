@@ -12,6 +12,7 @@
         <div class="query-title">
             <p class="eyebrow">WDSF official results</p>
             <h1>Competition analysis</h1>
+            <a asp-page="/Compare" asp-route-min="@Model.Min" asp-route-coverageStart="@Model.CoverageStart">Compare couples</a>
         </div>
     }
     else
@@ -21,7 +22,8 @@
             <p>@analysis.Competitions.Count completed competitions · since @analysis.CoverageStart.ToString("MMM yyyy") · @analysis.Athlete.Country · @analysis.Athlete.AgeGroup</p>
             <div class="results-actions">
                 <a href="@analysis.Athlete.ProfileUrl" target="_blank" rel="noopener">WDSF profile ↗</a>
-                <form method="post" data-analysis-form>
+                <a asp-page="/Compare" asp-route-min="@Model.Min" asp-route-coverageStart="@Model.CoverageStart">Compare across events</a>
+                <form method="post" asp-page="/Index" asp-page-handler="" data-analysis-form>
                     <input type="hidden" name="Min" value="@Model.Min" />
                     <input type="hidden" name="CoverageStart" value="@Model.CoverageStart" />
                     <button type="submit" name="refresh" value="true" class="secondary-button">Refresh source</button>
@@ -29,7 +31,7 @@
             </div>
         </div>
     }
-    <form method="post" class="min-form" data-analysis-form>
+    <form method="post" asp-page="/Index" asp-page-handler="" class="min-form" data-analysis-form>
         <div class="input-row">
             <div class="min-entry">
                 <div class="min-entry-heading">
@@ -46,20 +48,7 @@
     </form>
 </section>
 
-<dialog class="athlete-lookup" data-athlete-lookup aria-labelledby="athlete-lookup-title">
-    <h2 id="athlete-lookup-title">Find a WDSF athlete</h2>
-    <button type="button" class="cell-detail-close" data-athlete-lookup-close aria-label="Close athlete lookup">×</button>
-    <form data-athlete-lookup-form action="@Url.Page("/Index", "AthleteLookup")">
-        <label for="athlete-lookup-name">First name or surname</label>
-        <div class="athlete-lookup-search">
-            <input id="athlete-lookup-name" type="search" name="name" minlength="2" maxlength="100" required autofocus />
-            <button type="submit">Search</button>
-        </div>
-    </form>
-    <p data-athlete-lookup-status role="status">Search active WDSF athletes. Choose a match to fill the MIN.</p>
-    <ul data-athlete-lookup-results></ul>
-    <a href="https://www.worlddancesport.org/Athletes" target="_blank" rel="noopener">Open the WDSF directory ↗</a>
-</dialog>
+<partial name="_AthleteLookup" />
 
 @if (Model.LoadError is not null)
 {
@@ -84,6 +73,10 @@ else
             <h2>Judge matrix</h2>
             <p>Last round reached · P = recall marks · F = final support · Δ = difference from official dance places</p>
         </div>
+        @if (Model.CompetitionUnavailable)
+        {
+            <p class="notice" role="status">That event is not available in this judge matrix. Showing all competitions.</p>
+        }
         @if (judges.Count == 0)
         {
             <div class="notice">No adjudicator marks were found in the published reports.</div>
@@ -97,11 +90,12 @@ else
                 </div>
                 <div data-competition-filter-status hidden>
                     <span data-competition-filter-label></span>
+                    <a asp-page="/Compare" asp-route-min="@Model.Min" asp-route-coverageStart="@Model.CoverageStart" data-matrix-compare hidden>Compare at this event</a>
                     <button type="button" class="secondary-button" data-competition-filter-clear>Clear competition</button>
                 </div>
             </div>
             <div class="table-shell matrix-shell">
-                <table class="judge-matrix">
+                <table class="judge-matrix" data-initial-competition="@Model.SelectedCompetitionId">
                     <thead><tr><th class="adjudicator-heading">
                         <button type="button" class="column-sort-button" data-matrix-sort="name" aria-pressed="false">Adjudicator <span aria-hidden="true">↑</span></button>
                         <input type="search" data-judge-search aria-label="Filter adjudicators by name" placeholder="Filter name" autocomplete="off" />
@@ -170,6 +164,7 @@ else
                             }
                         </select>
                     </label>
+                    <a class="mobile-compare-link" asp-page="/Compare" asp-route-min="@Model.Min" asp-route-coverageStart="@Model.CoverageStart" data-matrix-compare hidden>Compare at this event</a>
                     <label>
                         Find adjudicator
                         <input type="search" data-mobile-judge-search placeholder="Filter name" autocomplete="off" />
@@ -252,6 +247,7 @@ else
                             <td data-label="Discipline">@competition.Discipline</td>
                             <td data-label="Result">@(competition.Placement?.ToString() ?? competition.Status)</td>
                             <td class="source-links" data-label="Sources">
+                                <a asp-page="/Compare" asp-route-min="@Model.Min" asp-route-coverageStart="@Model.CoverageStart" asp-route-competitionId="@competition.Id">Compare at this event</a>
                                 <a href="@competition.RankingUrl" target="_blank" rel="noopener">Ranking</a>
                                 <a href="@competition.ResultsUrl" target="_blank" rel="noopener">Marks</a>
                                 <a href="@competition.FinalUrl" target="_blank" rel="noopener">Final</a>

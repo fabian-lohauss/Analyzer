@@ -1,0 +1,19 @@
+<dialog class="athlete-lookup" data-athlete-lookup aria-labelledby="athlete-lookup-title">
+    <h2 id="athlete-lookup-title">Find a WDSF athlete</h2>
+    <button type="button" class="cell-detail-close" data-athlete-lookup-close aria-label="Close athlete lookup">×</button>
+    <form data-athlete-lookup-form action="@Url.Page("/Index", "AthleteLookup")">
+        <label for="athlete-lookup-name">First name or surname</label>
+        <div class="athlete-lookup-search">
+            <input id="athlete-lookup-name" type="search" name="name" minlength="2" maxlength="100" required autofocus />
+            <button type="submit">Search</button>
+        </div>
+    </form>
+    <p data-athlete-lookup-status role="status">Search active WDSF athletes. Choose a match to fill the MIN.</p>
+    <nav class="athlete-lookup-pages" data-athlete-lookup-pages aria-label="Athlete search pages" hidden>
+        <button type="button" class="secondary-button" data-athlete-lookup-previous>Previous</button>
+        <span data-athlete-lookup-page></span>
+        <button type="button" class="secondary-button" data-athlete-lookup-next>Next</button>
+    </nav>
+    <ul data-athlete-lookup-results></ul>
+    <a href="https://www.worlddancesport.org/Athletes" target="_blank" rel="noopener">Open the WDSF directory ↗</a>
+</dialog>
