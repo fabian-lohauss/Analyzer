@@ -16,6 +16,66 @@
 	});
 });
 
+const athleteLookup = document.querySelector('[data-athlete-lookup]');
+if (athleteLookup && typeof athleteLookup.showModal === 'function') {
+	const trigger = document.querySelector('[data-athlete-lookup-open]');
+	const minInput = document.querySelector('.min-form [name="Min"]');
+	const form = athleteLookup.querySelector('[data-athlete-lookup-form]');
+	const status = athleteLookup.querySelector('[data-athlete-lookup-status]');
+	const results = athleteLookup.querySelector('[data-athlete-lookup-results]');
+	let request;
+
+	trigger.hidden = false;
+	trigger.addEventListener('click', () => athleteLookup.showModal());
+	athleteLookup.querySelector('[data-athlete-lookup-close]').addEventListener('click', () => athleteLookup.close());
+	athleteLookup.addEventListener('close', () => {
+		request?.abort();
+		(athleteLookup.returnValue === 'selected' ? minInput : trigger).focus();
+		athleteLookup.returnValue = '';
+	});
+
+	form.addEventListener('submit', async (event) => {
+		event.preventDefault();
+		const name = form.elements.namedItem('name').value.trim();
+		request?.abort();
+		results.replaceChildren();
+		if (name.length < 2) {
+			status.textContent = 'Enter at least two characters.';
+			return;
+		}
+
+		const controller = new AbortController();
+		request = controller;
+		const url = new URL(form.action);
+		url.searchParams.set('name', name);
+		status.textContent = 'Searching WDSF…';
+		try {
+			const response = await fetch(url, { signal: controller.signal });
+			if (!response.ok) throw new Error('Athlete lookup failed');
+			const matches = await response.json();
+			if (controller.signal.aborted) return;
+			status.textContent = matches.length
+				? 'Choose an athlete to use their MIN. If needed, narrow your search with a full name.'
+				: 'No active athletes found. Try a surname or a different spelling.';
+			for (const match of matches) {
+				const item = document.createElement('li');
+				const button = document.createElement('button');
+				button.type = 'button';
+				button.className = 'secondary-button';
+				button.textContent = `${match.name} · ${match.country} · MIN ${match.min}`;
+				button.addEventListener('click', () => {
+					minInput.value = match.min;
+					athleteLookup.close('selected');
+				});
+				item.append(button);
+				results.append(item);
+			}
+		} catch {
+			if (!controller.signal.aborted) status.textContent = 'WDSF lookup is temporarily unavailable. Try again or open the directory below.';
+		}
+	});
+}
+
 const matrix = document.querySelector('.judge-matrix');
 if (matrix) {
 		const rows = [...matrix.querySelectorAll('[data-judge-row]')];

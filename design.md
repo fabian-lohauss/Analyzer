@@ -458,6 +458,7 @@ Suggested configuration values:
 The first usable version should include:
 
 - MIN input field
+- Find by name opens a WDSF athlete picker. It lists up to eight active directory matches with country and the MIN from each public profile. Selecting a match fills the MIN without changing the coverage month or starting analysis.
 - Current partnership resolution
 - Competition extraction from the official WDSF couple page
 - Filtering from `2024-01-01` onward

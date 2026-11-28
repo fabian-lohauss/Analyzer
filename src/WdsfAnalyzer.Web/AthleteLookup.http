@@ -1,0 +1,7 @@
+@baseUrl = http://localhost:5231
+
+### Find active athletes by name
+GET {{baseUrl}}/?handler=AthleteLookup&name=Lohauss
+
+### Reject a query that is too short
+GET {{baseUrl}}/?handler=AthleteLookup&name=L

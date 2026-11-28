@@ -19,6 +19,20 @@ h1 { margin:0; font-size:36px; line-height:1; font-weight:600; }
 .min-form label { display:grid; gap:10px; margin:0; font:500 12px 'DM Mono',monospace; text-transform:uppercase; }
 .input-row { display:grid; grid-template-columns:minmax(0,1fr) minmax(170px,.8fr) auto; align-items:end; }
 .input-row input { width:100%; min-width:0; height:52px; padding:0 14px; border:1px solid var(--ink); border-right:0; border-radius:0; background:transparent; font:20px 'DM Mono',monospace; }
+.min-entry { min-width:0; }
+.min-entry-heading { display:flex; flex-wrap:wrap; align-items:baseline; gap:3px 8px; margin-bottom:10px; }
+.results-toolbar .min-entry-heading { margin-bottom:4px; }
+.athlete-lookup-trigger { height:auto; padding:0; border:0; color:var(--green); background:transparent; font:inherit; font-size:12px; text-decoration:underline; }
+.athlete-lookup-trigger:hover { color:var(--signal); background:transparent; }
+.athlete-lookup { width:min(520px,calc(100% - 24px)); max-height:calc(100dvh - 24px); padding:22px; border:1px solid var(--ink); color:var(--ink); background:var(--white); }
+.athlete-lookup::backdrop { background:rgb(24 27 26 / 55%); }
+.athlete-lookup h2 { margin:0 36px 14px 0; font-size:22px; }
+.athlete-lookup label { display:block; margin-bottom:4px; }
+.athlete-lookup-search { display:flex; }
+.athlete-lookup-search input { flex:1; min-width:0; padding:0 8px; border:1px solid var(--ink); font:inherit; }
+.athlete-lookup-search button,.athlete-lookup li button { min-height:44px; height:auto; padding:8px 12px; }
+.athlete-lookup ul { display:grid; gap:6px; padding:0; list-style:none; }
+.athlete-lookup li button { width:100%; text-align:left; }
 button { height:52px; padding:0 24px; border:1px solid var(--ink); border-radius:0; color:var(--white); background:var(--ink); font-weight:700; cursor:pointer; }
 button:hover { background:var(--signal); border-color:var(--signal); }
 .field-error { display:block; margin-top:8px; color:#a1301d; font-size:13px; }

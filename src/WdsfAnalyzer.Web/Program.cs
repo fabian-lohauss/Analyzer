@@ -72,6 +72,7 @@ builder.Services.AddSingleton<IWdsfAnalysisSource>(services =>
     new CachedWdsfAnalysisSource(
         services.GetRequiredService<WdsfAnalysisSource>(),
         services.GetRequiredService<IWdsfAnalysisCache>()));
+builder.Services.AddSingleton<IWdsfAthleteLookup>(services => services.GetRequiredService<WdsfAnalysisSource>());
 
 var app = builder.Build();
 

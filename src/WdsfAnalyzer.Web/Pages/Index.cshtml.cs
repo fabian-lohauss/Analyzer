@@ -2,11 +2,12 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
+using System.Text.Json;
 using WdsfAnalyzer.Core;
 
 namespace WdsfAnalyzer.Web.Pages;
 
-public class IndexModel(IWdsfAnalysisSource analysisSource) : PageModel
+public class IndexModel(IWdsfAnalysisSource analysisSource, IWdsfAthleteLookup athleteLookup, ILogger<IndexModel> logger) : PageModel
 {
     private const string DefaultMin = "10006615";
 
@@ -72,6 +73,33 @@ public class IndexModel(IWdsfAnalysisSource analysisSource) : PageModel
 
         return Partial("_CellDetail", new CellDetailViewModel(judge.Name, competition, value));
     }
+
+    public async Task<IActionResult> OnGetAthleteLookupAsync(string? name, CancellationToken cancellationToken)
+    {
+        name = name?.Trim();
+        if (name is null || name.Length is < 2 or > 100)
+            return ProblemResponse(StatusCodes.Status400BadRequest, "Enter between 2 and 100 characters.");
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            return new JsonResult(await athleteLookup.FindByNameAsync(name, timeout.Token));
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or WdsfDataException ||
+            exception is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(exception, "WDSF athlete lookup failed.");
+            return ProblemResponse(StatusCodes.Status503ServiceUnavailable, "WDSF athlete lookup is unavailable. Try again shortly.");
+        }
+    }
+
+    private static ObjectResult ProblemResponse(int status, string message) =>
+        new(new ProblemDetails { Status = status, Title = message })
+        {
+            StatusCode = status,
+            ContentTypes = { "application/problem+json" }
+        };
 
     public string MaximumCoverageMonth => DateTime.UtcNow.ToString("yyyy-MM", CultureInfo.InvariantCulture);
 

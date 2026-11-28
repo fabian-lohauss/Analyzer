@@ -9,6 +9,13 @@ public sealed partial class WdsfProfileParser
 {
     private static readonly CultureInfo English = CultureInfo.GetCultureInfo("en-US");
 
+    internal static string ReadMin(string html)
+    {
+        var document = new HtmlDocument();
+        document.LoadHtml(html);
+        return Definition(document, "Member Id number (MIN)");
+    }
+
     public CoupleAnalysis Parse(string html, Uri profileUrl, string expectedMin, DateOnly coverageStart, bool refreshed)
     {
         var document = new HtmlDocument();

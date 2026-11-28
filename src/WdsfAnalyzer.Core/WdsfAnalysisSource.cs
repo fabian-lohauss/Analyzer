@@ -15,9 +15,10 @@ public sealed partial class WdsfAnalysisSource(
     WdsfFinalParser finalParser,
     WdsfScoresParser scoresParser,
     WdsfCoupleParser coupleParser,
-    IWdsfPageCache pageCache) : IWdsfAnalysisSource
+    IWdsfPageCache pageCache) : IWdsfAnalysisSource, IWdsfAthleteLookup
 {
     private static readonly Uri BaseUri = new("https://www.worlddancesport.org");
+    private readonly SemaphoreSlim directoryLock = new(1);
 
     public async Task<CoupleAnalysis> LoadAsync(
         string min,
@@ -255,6 +256,54 @@ public sealed partial class WdsfAnalysisSource(
 
     private async Task<Uri> ResolveProfileUrlAsync(string min, CancellationToken cancellationToken)
     {
+        var items = await SearchDirectoryAsync(min, cancellationToken);
+        if (items.Count != 1)
+            throw new WdsfDataException("No unique active WDSF athlete was found for this MIN.");
+
+        return ProfileUri(items[0].Url);
+    }
+
+    public async Task<IReadOnlyList<AthleteLookupResult>> FindByNameAsync(string name, CancellationToken cancellationToken)
+    {
+        var items = await SearchDirectoryAsync(name, cancellationToken);
+        var matches = await Task.WhenAll(items.Take(8).DistinctBy(item => item.Url).Select(async item =>
+        {
+            var profileUrl = ProfileUri(item.Url);
+            var html = await GetCachedPageAsync(profileUrl, false, cancellationToken);
+            var min = WdsfProfileParser.ReadMin(html);
+            if (!MinRegex().IsMatch(min))
+                throw new WdsfDataException("A matching WDSF profile did not provide a valid MIN.");
+
+            return new AthleteLookupResult(item.Name, item.Country, min);
+        }));
+        return matches;
+    }
+
+    private static Uri ProfileUri(string? path)
+    {
+        if (!Uri.TryCreate(BaseUri, path, out var url) || url.Scheme != BaseUri.Scheme ||
+            url.Authority != BaseUri.Authority || !url.AbsolutePath.StartsWith("/Athletes/", StringComparison.OrdinalIgnoreCase))
+            throw new WdsfDataException("WDSF returned an invalid athlete profile link.");
+
+        return url;
+    }
+
+    private async Task<IReadOnlyList<AthleteSearchItem>> SearchDirectoryAsync(string query, CancellationToken cancellationToken)
+    {
+        // The anti-forgery token and its cookie must belong to the same directory request.
+        await directoryLock.WaitAsync(cancellationToken);
+        try
+        {
+            return await SendDirectorySearchAsync(query, cancellationToken);
+        }
+        finally
+        {
+            directoryLock.Release();
+        }
+    }
+
+    private async Task<IReadOnlyList<AthleteSearchItem>> SendDirectorySearchAsync(string query, CancellationToken cancellationToken)
+    {
         using var directoryResponse = await httpClient.GetAsync(new Uri(BaseUri, "/Athletes"), cancellationToken);
         directoryResponse.EnsureSuccessStatusCode();
         var directoryHtml = await directoryResponse.Content.ReadAsStringAsync(cancellationToken);
@@ -267,7 +316,7 @@ public sealed partial class WdsfAnalysisSource(
         var request = new
         {
             PageIndex = 1,
-            Name = min,
+            Name = query,
             HasActiveLicense = "Yes",
             __RequestVerificationToken = WebUtility.HtmlDecode(tokenMatch.Groups[1].Value),
             PageSize = 8
@@ -288,12 +337,7 @@ public sealed partial class WdsfAnalysisSource(
         using var response = await httpClient.SendAsync(searchRequest, cancellationToken);
         response.EnsureSuccessStatusCode();
         var result = await response.Content.ReadFromJsonAsync<AthleteSearchResult>(cancellationToken: cancellationToken);
-        if (result?.Items.Count != 1 || string.IsNullOrWhiteSpace(result.Items[0].Url))
-        {
-            throw new WdsfDataException("No unique active WDSF athlete was found for this MIN.");
-        }
-
-        return new Uri(BaseUri, result.Items[0].Url);
+        return result?.Items ?? throw new WdsfDataException("WDSF returned an invalid athlete search response.");
     }
 
     private async Task<string> GetCachedPageAsync(Uri url, bool refresh, CancellationToken cancellationToken)
@@ -309,7 +353,7 @@ public sealed partial class WdsfAnalysisSource(
     }
 
     private sealed record AthleteSearchResult([property: JsonPropertyName("items")] List<AthleteSearchItem> Items);
-    private sealed record AthleteSearchItem([property: JsonPropertyName("url")] string Url);
+    private sealed record AthleteSearchItem(string Url, string Name, string Country);
 
     [GeneratedRegex("name=[\"']__RequestVerificationToken[\"'][^>]*value=[\"']([^\"']+)", RegexOptions.IgnoreCase)]
     private static partial Regex TokenRegex();
