@@ -46,7 +46,7 @@ public sealed class BlobWdsfAnalysisCache(BlobContainerClient container) : IWdsf
             },
             cancellationToken);
 
-    private static string AnalysisName(string coupleKey) => $"analyses/{coupleKey}.last-round-v1.json";
+    private static string AnalysisName(string coupleKey) => $"analyses/{coupleKey}.last-round-v2.json";
 
     private static string AliasName(string min) => $"analysis-aliases/{min}.txt";
 }

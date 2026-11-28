@@ -57,7 +57,7 @@ else
     <section class="data-section judge-section">
         <div class="section-heading">
             <div><p class="eyebrow">Last round reached</p><h2>Judge matrix</h2></div>
-            <p>One score per competition: P = recall marks · F = final rank · Δ = difference from official dance place</p>
+            <p>One score per competition: P = recall marks · F = final rank adjusted by Δ, the difference from the official dance places</p>
         </div>
         @if (judges.Count == 0)
         {
@@ -242,7 +242,7 @@ else
 
     <details class="secondary-section methodology-section">
         <summary><span>Methodology</span><small>How P, F, and Δ are calculated</small></summary>
-        <p>P is the percentage of available preliminary marks. F normalizes final rank and adds a 50%-weighted adjustment for Δ, the difference from the achieved dance place.</p>
+        <p>P is the percentage of available preliminary marks. F starts with the judge’s normalized final ranks. On average, better ranks than the official dance places raise F; worse ranks lower it. The adjustment is scaled to the size of the final and the remaining room to 100% or 0%.</p>
     </details>
 }
 

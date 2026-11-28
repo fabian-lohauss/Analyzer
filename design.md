@@ -167,13 +167,15 @@ Each adjudicator can award one mark per dance and must distribute a limited quot
 
 ### Relative Final Rounds
 
-In relative finals, F normalizes each judge's placement across the size of the final. The competition's F is the average across the judge's scored dances:
+In relative finals, the base score normalizes each judge's rank to the size of the final. The signed deviation uses the official dance place, not the overall event placement. Average both terms across the judge's scored dances before adjusting the competition score:
 
 ```text
-finalSupport = (finalistCount - judgeRank) / (finalistCount - 1) * 100
+base = average(100 * (finalistCount - judgeRank) / (finalistCount - 1))
+delta = average((officialDancePlace - judgeRank) / (finalistCount - 1))
+finalSupport = base + delta * (delta >= 0 ? 100 - base : base)
 ```
 
-First place is 100% support and last place is 0% in a multi-couple final. The app displays Δ separately from support. WDSF official dance places are determined by Skating rules, not by an arithmetic mean of marks:
+Positive deviation moves the score toward 100%; negative deviation moves it toward 0%. Zero deviation leaves the base unchanged. All firsts still score 100%, all lasts score 0% in a multi-couple final, and a single-couple final has a base of 100% and no adjustment. The app shows raw average Δ in places. WDSF official dance places are determined by Skating rules, not by an arithmetic mean of marks:
 
 ```text
 rankDeviation = achievedDancePlace - judgeRank
@@ -199,7 +201,7 @@ rankDeviation = achievedDancePlace - derivedJudgeRank
 
 A positive value means the judge ranked the couple more favorably than its achieved place. A negative value means the judge ranked it less favorably.
 
-Only a published derived rank contributes to F; raw absolute scores are not comparable with relative ranks. Show the final's average achieved-place deviation as `Δ` in the competition cell. It is not part of Support and does not break ranking ties.
+Only a published derived rank contributes to F; raw absolute scores are not comparable with relative ranks. Show the final's average achieved-place deviation as `Δ` in the competition cell. Do not use the displayed Δ as an additional tie-breaker.
 
 ### Direction Convention
 
@@ -264,7 +266,7 @@ P 60% · 3/5 marks
 F 100% · Δ +1.80
 ```
 
-P denotes recall marks; F denotes normalized final ranks. Competition-column sorting uses the displayed support percentage. An unavailable score sorts after scored entries and is not zero. Open a cell to see the full round breakdown for that adjudicator.
+P denotes recall marks; F denotes final ranks adjusted by deviation. Competition-column sorting uses the displayed support percentage. An unavailable score sorts after scored entries and is not zero. Open a cell to see the full round breakdown for that adjudicator.
 
 Cell details use rounds as rows in reverse progression order, beginning with the final, and dances as columns:
 

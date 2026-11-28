@@ -150,11 +150,10 @@ public sealed partial class WdsfAnalysisSource(
                         .ToList();
                     var relativeMarks = relative.Where(mark => mark.CompetitionId.Equals(competitionId, StringComparison.OrdinalIgnoreCase)).ToList();
                     var absoluteMarks = absolute.Where(mark => mark.CompetitionId.Equals(competitionId, StringComparison.OrdinalIgnoreCase)).ToList();
-                    var finalDeviations = relativeMarks.Select(mark => mark.Deviation).Concat(absoluteMarks.Select(mark => mark.Deviation)).ToList();
-                    var finalSupports = relativeMarks.Select(mark => CalculateFinalSupport(mark.JudgeRank, mark.FinalistCount))
-                        .Concat(absoluteMarks.Select(mark => CalculateFinalSupport(mark.DerivedRank!.Value, mark.FinalistCount)))
+                    var finalMarks = relativeMarks.Select(mark => (Rank: mark.JudgeRank, mark.Deviation, mark.FinalistCount))
+                        .Concat(absoluteMarks.Select(mark => (Rank: mark.DerivedRank!.Value, mark.Deviation, mark.FinalistCount)))
                         .ToList();
-                    var isFinal = finalSupports.Count > 0;
+                    var isFinal = finalMarks.Count > 0;
                     var canScorePreliminary = !isFinal && observations.ReachedFinal.TryGetValue(competitionId, out var reachedFinal) && reachedFinal == false;
                     var preliminarySupport = canScorePreliminary && (scoredPreliminaryMarks.Count > 0 || scoredPreliminaryDanceMarks.Count > 0)
                         ? CalculatePreliminarySupport(scoredPreliminaryMarks, scoredPreliminaryDanceMarks)
@@ -176,10 +175,10 @@ public sealed partial class WdsfAnalysisSource(
                     return new JudgeCompetitionValue(
                         competitionId,
                         preliminarySupport,
-                        isFinal ? finalSupports.Average() : null,
+                        isFinal ? CalculateFinalSupport(finalMarks) : null,
                         details.Count,
                         details,
-                        isFinal ? finalDeviations.Average() : null,
+                        isFinal ? finalMarks.Average(mark => mark.Deviation) : null,
                         LastRoundUnavailable: !isFinal && !preliminarySupport.HasValue,
                         RecallMarks: preliminarySupport.HasValue && recallDances > 0 ? (int)scoredPreliminaryDanceMarks.Sum(mark => mark.RawValue) : null,
                         RecallDances: preliminarySupport.HasValue && recallDances > 0 ? recallDances : null);
@@ -215,13 +214,17 @@ public sealed partial class WdsfAnalysisSource(
         return Math.Clamp(percentage, 0m, 100m);
     }
 
-    internal static decimal CalculateFinalSupport(decimal judgeRank, int finalistCount) =>
-        finalistCount <= 1
+    internal static decimal CalculateFinalSupport(IReadOnlyList<(decimal Rank, decimal Deviation, int FinalistCount)> marks)
+    {
+        var baseline = marks.Average(mark => mark.FinalistCount <= 1
             ? 100m
-            : Math.Clamp(
-                100m * (finalistCount - judgeRank) / (finalistCount - 1),
-                0m,
-                100m);
+            : Math.Clamp(100m * (mark.FinalistCount - mark.Rank) / (mark.FinalistCount - 1), 0m, 100m));
+        var deviation = Math.Clamp(marks.Average(mark => mark.FinalistCount <= 1
+            ? 0m
+            : mark.Deviation / (mark.FinalistCount - 1)), -1m, 1m);
+
+        return baseline + deviation * (deviation >= 0m ? 100m - baseline : baseline);
+    }
 
     private static int RoundOrder(string round)
     {

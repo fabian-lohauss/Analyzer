@@ -78,14 +78,40 @@ public sealed class WdsfAnalysisSourceTests
     }
 
     [Theory]
-    [InlineData(1, 6, 100)]
-    [InlineData(3, 6, 60)]
-    [InlineData(6, 6, 0)]
-    [InlineData(7, 7, 0)]
-    public void CalculateFinalSupport_uses_rank_and_field_size_only(int rank, int finalistCount, int expected)
+    [InlineData(1, 1, 1, 100)]
+    [InlineData(1, 6, 6, 100)]
+    [InlineData(3, 3, 6, 60)]
+    [InlineData(4, 6, 6, 64)]
+    [InlineData(4, 7, 7, 75)]
+    [InlineData(2, 1, 6, 64)]
+    [InlineData(7, 1, 7, 0)]
+    public void CalculateFinalSupport_scales_signed_deviation_to_available_room(
+        int rank, int place, int finalistCount, int expected)
     {
-        var result = WdsfAnalysisSource.CalculateFinalSupport(rank, finalistCount);
+        var result = WdsfAnalysisSource.CalculateFinalSupport([(rank, place - rank, finalistCount)]);
 
         Assert.Equal(expected, result);
+    }
+
+    [Fact]
+    public void CalculateFinalSupport_adjusts_once_after_averaging_the_dances()
+    {
+        // The second-place and fourth-place marks straddle the two official thirds.
+        Assert.Equal(60m, WdsfAnalysisSource.CalculateFinalSupport([(2m, 1m, 6), (4m, -1m, 6)]));
+    }
+
+    [Fact]
+    public void Summarize_adjusts_both_final_formats_but_not_preliminary_support()
+    {
+        var summary = Assert.Single(WdsfAnalysisSource.Summarize(new(
+            [Preliminary("1", "Judge One", 3)], [], [Final("2", "Judge One", 4, 6)],
+            [new AbsoluteFinalObservation("3", Date, "Waltz", "Judge One", "A", 5m, 6m, -1m, 2m, 1m, 6)],
+            new Dictionary<string, bool?> { ["1"] = false, ["2"] = true, ["3"] = true })));
+
+        Assert.Equal(60m, summary.CompetitionValues["1"].PreliminarySupport);
+        Assert.Equal(64m, summary.CompetitionValues["2"].FinalSupport);
+        Assert.Equal(64m, summary.CompetitionValues["3"].FinalSupport);
+        Assert.Equal(-1m, summary.CompetitionValues["3"].FinalDeviation);
+        Assert.Equal(188m / 3m, summary.OverallSupport);
     }
 }
