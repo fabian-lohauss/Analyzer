@@ -223,7 +223,10 @@ public sealed partial class WdsfAnalysisSource(
             ? 0m
             : mark.Deviation / (mark.FinalistCount - 1)), -1m, 1m);
 
-        return baseline + deviation * (deviation >= 0m ? 100m - baseline : baseline);
+        var bonus = deviation * (2m - deviation);
+        return deviation > 0m
+            ? baseline + bonus * (100m - baseline)
+            : baseline + deviation * baseline;
     }
 
     private static int RoundOrder(string round)

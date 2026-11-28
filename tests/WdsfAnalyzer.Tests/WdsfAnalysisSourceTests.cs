@@ -81,16 +81,25 @@ public sealed class WdsfAnalysisSourceTests
     [InlineData(1, 1, 1, 100)]
     [InlineData(1, 6, 6, 100)]
     [InlineData(3, 3, 6, 60)]
-    [InlineData(4, 6, 6, 64)]
-    [InlineData(4, 7, 7, 75)]
+    [InlineData(4, 6, 6, 78.4)]
+    [InlineData(4, 7, 7, 87.5)]
+    [InlineData(2, 6, 6, 99.2)]
     [InlineData(2, 1, 6, 64)]
     [InlineData(7, 1, 7, 0)]
     public void CalculateFinalSupport_scales_signed_deviation_to_available_room(
-        int rank, int place, int finalistCount, int expected)
+        int rank, int place, int finalistCount, double expected)
     {
         var result = WdsfAnalysisSource.CalculateFinalSupport([(rank, place - rank, finalistCount)]);
 
-        Assert.Equal(expected, result);
+        Assert.Equal((decimal)expected, result);
+    }
+
+    [Fact]
+    public void CalculateFinalSupport_rewards_marks_above_seventh_in_every_dance()
+    {
+        var marks = new[] { 3m, 5m, 4m, 5m, 6m }.Select(rank => (rank, 7m - rank, 7)).ToArray();
+
+        Assert.Equal(78.4m, WdsfAnalysisSource.CalculateFinalSupport(marks), 2);
     }
 
     [Fact]
@@ -109,9 +118,9 @@ public sealed class WdsfAnalysisSourceTests
             new Dictionary<string, bool?> { ["1"] = false, ["2"] = true, ["3"] = true })));
 
         Assert.Equal(60m, summary.CompetitionValues["1"].PreliminarySupport);
-        Assert.Equal(64m, summary.CompetitionValues["2"].FinalSupport);
+        Assert.Equal(78.4m, summary.CompetitionValues["2"].FinalSupport);
         Assert.Equal(64m, summary.CompetitionValues["3"].FinalSupport);
         Assert.Equal(-1m, summary.CompetitionValues["3"].FinalDeviation);
-        Assert.Equal(188m / 3m, summary.OverallSupport);
+        Assert.Equal(202.4m / 3m, summary.OverallSupport);
     }
 }

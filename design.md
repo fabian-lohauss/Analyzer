@@ -172,10 +172,11 @@ In relative finals, the base score normalizes each judge's rank to the size of t
 ```text
 base = average(100 * (finalistCount - judgeRank) / (finalistCount - 1))
 delta = average((officialDancePlace - judgeRank) / (finalistCount - 1))
-finalSupport = base + delta * (delta >= 0 ? 100 - base : base)
+bonus = delta * (2 - delta)  # applied only when delta > 0
+finalSupport = delta > 0 ? base + bonus * (100 - base) : base + delta * base
 ```
 
-Positive deviation moves the score toward 100%; negative deviation moves it toward 0%. Zero deviation leaves the base unchanged. All firsts still score 100%, all lasts score 0% in a multi-couple final, and a single-couple final has a base of 100% and no adjustment. The app shows raw average Δ in places. WDSF official dance places are determined by Skating rules, not by an arithmetic mean of marks:
+Positive deviation closes more of the gap to 100% than a linear bonus: a normalized deviation of +0.4 closes 64% of that gap. Negative deviation still reduces the base proportionally. Zero deviation leaves the base unchanged. All firsts still score 100%, all lasts score 0% in a multi-couple final, and a single-couple final has a base of 100% and no adjustment. The app shows raw average Δ in places. WDSF official dance places are determined by Skating rules, not by an arithmetic mean of marks:
 
 ```text
 rankDeviation = achievedDancePlace - judgeRank

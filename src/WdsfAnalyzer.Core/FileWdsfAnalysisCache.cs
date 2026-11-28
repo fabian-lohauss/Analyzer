@@ -43,7 +43,7 @@ public sealed class FileWdsfAnalysisCache(string cacheDirectory) : IWdsfAnalysis
         await File.WriteAllTextAsync(AliasPath(ladyMin), coupleKey, cancellationToken);
     }
 
-    private string AnalysisPath(string coupleKey) => Path.Combine(cacheDirectory, "analyses", $"{coupleKey}.last-round-v2.json");
+    private string AnalysisPath(string coupleKey) => Path.Combine(cacheDirectory, "analyses", $"{coupleKey}.last-round-v3.json");
 
     private string AliasPath(string min) => Path.Combine(cacheDirectory, "analysis-aliases", $"{min}.txt");
 }
