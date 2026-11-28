@@ -153,11 +153,9 @@ The app must treat preliminary rounds and final rounds differently because they 
 
 In preliminary rounds, the Results page supplies each judge's round total. The separate Marks page supplies the underlying binary cross per judge, round, and dance. Per-dance details show the panel's total crosses followed by `+` when the adjudicator awarded a mark, `-` when no mark was awarded, or `/` when the dance mark is unavailable.
 
-Only the latest published preliminary round contributes to P for each competition. For finalists this is the semifinal; for non-finalists it is the last round reached. Average P gives each competition equal weight. Earlier rounds remain visible as detail but do not contribute to P.
+Only the last round reached contributes to Support. Use P for a couple that did not reach the final, and F for a finalist. Determine final participation from the published final tables rather than a fixed placement cutoff. Earlier rounds are shown in the details only; when the last round cannot be established or its marks are unavailable, omit the score rather than substituting an earlier round.
 
-Overall support is the raw `40% P + 60% F` weighted average, reweighted over whichever stages are available. Confidence is displayed separately using `n / (n + 3)` for each available stage with the same stage weights. Thus perfect P and F display as 100% support even for one competition, alongside 25% confidence.
-
-The default adjudicator order remains confidence-aware. P and F are each shrunk toward zero by `n / (n + 3)` and percentile-ranked independently. Each percentile retains that confidence factor before the stages are combined as `0.4 × adjusted P percentile + 0.6 × adjusted F percentile`. This ranking value is not displayed as support. The UI also supports direct sorting by Final, Preliminary, and Coverage.
+The sortable Support column is the arithmetic mean of the available competition scores, giving each competition equal weight. Full recall and first place in every final dance both score 100%. The counts of scored preliminary rounds and finals are displayed separately and do not change the score.
 
 For preliminary rounds, P is the percentage of the possible dance marks awarded to the couple:
 
@@ -169,31 +167,19 @@ Each adjudicator can award one mark per dance and must distribute a limited quot
 
 ### Relative Final Rounds
 
-In normal finals, F normalizes each judge's placement across the size of the final and adjusts it by 50% of the normalized deviation from the achieved dance place:
+In relative finals, F normalizes each judge's placement across the size of the final. The competition's F is the average across the judge's scored dances:
 
 ```text
-rankSupport  = (finalistCount - judgeRank) / (finalistCount - 1) * 100
-rankDeviation = achievedDancePlace - judgeRank
-finalSupport = clamp(rankSupport + 0.5 * 100 * rankDeviation / (finalistCount - 1), 0, 100)
+finalSupport = (finalistCount - judgeRank) / (finalistCount - 1) * 100
 ```
 
-Unanimous first place is therefore 100% support. A rank better than the achieved place raises F, while a worse rank lowers it. The app also displays the raw deviation because WDSF final results are determined by majority rules rather than a simple arithmetic mean:
-
-For relative final rounds:
+First place is 100% support and last place is 0% in a multi-couple final. The app displays Δ separately from support. WDSF official dance places are determined by Skating rules, not by an arithmetic mean of marks:
 
 ```text
 rankDeviation = achievedDancePlace - judgeRank
 ```
 
 A positive value means the judge placed the couple better than the achieved dance result. A negative value means the judge placed the couple worse than the achieved dance result.
-
-The app should also calculate majority support:
-
-```text
-majoritySupport = judgeRank <= achievedDancePlace
-```
-
-This indicates whether the judge supported the majority required for the couple's achieved place or better.
 
 ### Absolute Score Finals
 
@@ -213,17 +199,7 @@ rankDeviation = achievedDancePlace - derivedJudgeRank
 
 A positive value means the judge ranked the couple more favorably than its achieved place. A negative value means the judge ranked it less favorably.
 
-The app should keep the raw absolute scores as secondary detail only because score scales and components are not reliably comparable between events:
-
-```text
-majoritySupport = derivedJudgeRank <= achievedDancePlace
-```
-
-Absolute score finals and relative final pages can be aggregated through their normalized F percentages because both use the published judge rank. Raw absolute scores must remain separate.
-
-P and F are distinct support percentages and must remain separate top-level summary values. The stage-aware Overall index combines only their confidence-adjusted percentiles, not their raw values.
-
-Final summaries should show average F as the primary value and average achieved-place deviation as `Δ`. When two adjudicators have equal F, the more favorable `Δ` is the secondary final-sort signal.
+Only a published derived rank contributes to F; raw absolute scores are not comparable with relative ranks. Show the final's average achieved-place deviation as `Δ` in the competition cell. It is not part of Support and does not break ranking ties.
 
 ### Direction Convention
 
@@ -278,40 +254,17 @@ The primary judge overview should be a matrix with one row per adjudicator. Comp
 Recommended fixed columns:
 
 - Adjudicator
-- Preliminary summary
-- Final summary
-- Observation count
+- Support
+- Scored rounds, split into preliminary rounds and finals
 
-Each competition cell should display both stage values in a fixed order, with F first:
-
-```text
-F 58%  Δ +1.40
-P 80%
-
-If no final score exists:
-
-F —
-P 60%
-```
-
-The dash means no final evidence, not zero support. Competition-column sorting uses F when available and falls back to P when F is unavailable.
-
-The visible cell value should include a compact scoring-mode marker:
+Each competition cell displays the score for the last round reached. For example:
 
 ```text
-P = preliminary support percentage
-F = deviation-weighted final support percentage from either final page format
-Δ = final rank deviation from the achieved dance place
+P 60% · 3/5 marks
+F 100% · Δ +1.80
 ```
 
-For example:
-
-```text
-P 80%
-F 100% · Δ +0.00
-```
-
-Every competition cell shows F first and P second. If no final was reached, F displays `-`; hover or click exposes the full competition breakdown for that adjudicator.
+P denotes recall marks; F denotes normalized final ranks. Competition-column sorting uses the displayed support percentage. An unavailable score sorts after scored entries and is not zero. Open a cell to see the full round breakdown for that adjudicator.
 
 Cell details use rounds as rows in reverse progression order, beginning with the final, and dances as columns:
 

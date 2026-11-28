@@ -4,6 +4,32 @@ namespace WdsfAnalyzer.Tests;
 
 public sealed class WdsfFinalParserTests
 {
+    [Theory]
+    [InlineData(true, "7", true, 1)]
+    [InlineData(true, "-", true, 0)]
+    [InlineData(false, "-", false, 0)]
+    public void Relative_report_distinguishes_final_membership_from_usable_marks(
+        bool includeTarget, string rank, bool reachedFinal, int markCount)
+    {
+        var otherCouples = string.Concat(Enumerable.Range(1, 6).Select(i =>
+            $"<tr><td class=\"number\" title=\"Other couple {i}\">{i}</td><td>{i}</td><td>{i}</td></tr>"));
+        var target = includeTarget ? $"""
+            <tr><td class="number" title="Fabian Lohauss - Simone Braunschweig">420</td><td>{rank}</td><td>7</td></tr>
+            """ : "";
+        var html = $"""
+            <h4>Waltz</h4><table class="skating"><thead><tr>
+            <th>Couple</th><th class="ajud" title="Judge One">A</th><th class="place">Place</th>
+            </tr></thead><tbody>{otherCouples}{target}</tbody></table>
+            """;
+
+        var report = new WdsfFinalParser().ParseReport(html, "Fabian Lohauss", "Simone Braunschweig", "1", new DateOnly(2026, 7, 18));
+
+        Assert.Equal(reachedFinal, report.ReachedFinal);
+        Assert.Equal(markCount, report.Observations.Count);
+        if (markCount == 1)
+            Assert.Equal(7, Assert.Single(report.Observations).FinalistCount);
+    }
+
     [Fact]
     public void Relative_final_uses_achieved_dance_place_and_direction_convention()
     {

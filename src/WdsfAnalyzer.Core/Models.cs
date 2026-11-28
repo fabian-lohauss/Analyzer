@@ -96,7 +96,22 @@ public sealed record JudgeCompetitionValue(
     decimal? FinalSupport,
     int ObservationCount,
     IReadOnlyList<JudgeRoundDetail> Details,
-    decimal? FinalDeviation = null);
+    decimal? FinalDeviation = null,
+    bool LastRoundUnavailable = false,
+    int? RecallMarks = null,
+    int? RecallDances = null)
+{
+    public decimal? Support => LastRoundUnavailable ? null : FinalSupport ?? PreliminarySupport;
+
+    public string ScoreLabel => LastRoundUnavailable ? "Unavailable"
+        : FinalSupport is { } final ? $"F {final:0}%"
+        : PreliminarySupport is { } preliminary ? $"P {preliminary:0}%"
+        : "Unavailable";
+
+    public string ScoreDetail => FinalDeviation is { } deviation ? $"Δ {deviation:+0.00;-0.00;0.00}"
+        : RecallMarks is { } marks && RecallDances is { } dances ? $"{marks}/{dances} marks"
+        : "";
+}
 
 public sealed record JudgeRoundDetail(
     string Round,
@@ -112,12 +127,18 @@ public sealed record JudgeSummary(
     int PreliminaryCompetitionCount,
     int FinalCompetitionCount,
     int ObservationCount,
-    decimal? AveragePreliminarySupport,
-    decimal? AverageFinalSupport,
-    decimal? AverageRelativeFinalDeviation,
-    decimal OverallSupport,
-    decimal OverallConfidence,
-    decimal OverallRanking,
-    IReadOnlyDictionary<string, JudgeCompetitionValue> CompetitionValues);
+    decimal? OverallSupport,
+    IReadOnlyDictionary<string, JudgeCompetitionValue> CompetitionValues)
+{
+    public string CoverageLabel => (PreliminaryCompetitionCount, FinalCompetitionCount) switch
+    {
+        (0, 0) => "No scored rounds",
+        (0, var finals) => $"{finals} {(finals == 1 ? "final" : "finals")}",
+        (var preliminary, 0) => $"{preliminary} preliminary",
+        (var preliminary, var finals) => $"{preliminary} preliminary · {finals} {(finals == 1 ? "final" : "finals")}"
+    };
+}
+
+internal sealed record FinalReport<T>(bool? ReachedFinal, IReadOnlyList<T> Observations);
 
 public sealed class WdsfDataException(string message) : Exception(message);

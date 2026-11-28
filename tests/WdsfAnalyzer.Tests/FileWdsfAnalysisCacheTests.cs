@@ -33,11 +33,6 @@ public sealed class FileWdsfAnalysisCacheTests
                     0,
                     1,
                     80m,
-                    null,
-                    null,
-                    80m,
-                    0.25m,
-                    0.1m,
                     new Dictionary<string, JudgeCompetitionValue>
                     {
                         ["64793"] = new(
@@ -58,7 +53,7 @@ public sealed class FileWdsfAnalysisCacheTests
             Assert.Empty(fromMan?.Competitions ?? []);
             Assert.Empty(fromLady?.Competitions ?? []);
             Assert.Equal("Semi-final", fromMan?.Judges?.Single().CompetitionValues["64793"].Details.Single().Round);
-            Assert.True(File.Exists(Path.Combine(directory, "analyses", "10006615-10023815.json")));
+            Assert.True(File.Exists(Path.Combine(directory, "analyses", "10006615-10023815.last-round-v1.json")));
             Assert.Equal("10006615-10023815", await File.ReadAllTextAsync(Path.Combine(directory, "analysis-aliases", "10006615.txt")));
             Assert.Equal("10006615-10023815", await File.ReadAllTextAsync(Path.Combine(directory, "analysis-aliases", "10023815.txt")));
         }

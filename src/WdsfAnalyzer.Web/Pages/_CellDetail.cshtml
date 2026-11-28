@@ -36,6 +36,10 @@
 <div class="cell-detail-content">
     <p class="eyebrow">@Model.Competition.Location · @Model.Competition.Date.ToString("MMM yy")@if (finalDetails.Count > 0 && Model.Competition.Placement.HasValue) { <text> · Final place @Model.Competition.Placement</text> }</p>
     <h3>@Model.JudgeName</h3>
+    @if (Model.Value.LastRoundUnavailable)
+    {
+        <p>Last-round support unavailable. Published marks are shown for reference only.</p>
+    }
     <p class="detail-notation">Final: achieved place in header · <strong>adjudicator rank</strong> in row · Preliminary: panel marks <strong>+ / -</strong></p>
     <div class="detail-table-shell">
         <table class="round-detail-table">

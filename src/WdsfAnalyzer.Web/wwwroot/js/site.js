@@ -110,19 +110,12 @@ if (matrix) {
 			if (!pinnedDetailButton) detailTimer = setTimeout(closeDetail, 120);
 		};
 
-		const setScoreClass = (cell, value, eligible) => {
-			cell.classList.remove('positive', 'negative', 'neutral');
-			if (!eligible) return;
-			cell.classList.add(value > 50 ? 'positive' : value < 50 ? 'negative' : 'neutral');
-		};
-
 		const judgeName = (row) => row.querySelector('[data-judge-filter]').dataset.judgeFilter;
 		const sortRows = (valueForRow) => {
 			rows
 				.sort((left, right) => activeSort === 'name'
 					? nameSortDirection * judgeName(left).localeCompare(judgeName(right))
 					: valueForRow(right) - valueForRow(left) ||
-						(activeSort === 'final' ? dataValue(right, 'overallFDeviation') - dataValue(left, 'overallFDeviation') : 0) ||
 						judgeName(left).localeCompare(judgeName(right)))
 				.forEach((row) => body.appendChild(row));
 		};
@@ -133,27 +126,18 @@ if (matrix) {
 
 		const sortValue = (row) => ({
 			overall: dataValue(row, 'overallSupport'),
-			final: dataValue(row, 'overallF'),
-			preliminary: dataValue(row, 'overallP'),
 			coverage: dataValue(row, 'coverage')
 		})[activeSort];
 
 		const competitionCell = (row, competitionId) => [...row.querySelectorAll('[data-competition-id]')]
 			.find((cell) => cell.dataset.competitionId === competitionId);
-		const competitionScore = (cell) => {
-			if (!cell) return Number.NEGATIVE_INFINITY;
-			const finalSupport = Number(cell.dataset.finalSupport);
-			if (cell.dataset.finalSupport !== '' && Number.isFinite(finalSupport)) return finalSupport;
-			const preliminarySupport = Number(cell.dataset.preliminarySupport);
-			return cell.dataset.preliminarySupport !== '' && Number.isFinite(preliminarySupport)
-				? preliminarySupport
-				: Number.NEGATIVE_INFINITY;
-		};
+		const competitionScore = (cell) => cell ? dataValue(cell, 'score') : Number.NEGATIVE_INFINITY;
+		const originalSupport = new Map(rows.map(row => [row, row.querySelector('[data-summary-cell]').textContent.trim()]));
 
 		const applyFilters = () => {
 			const nameQuery = judgeSearch.value.trim().toLocaleLowerCase();
 			matrix.querySelectorAll('[data-competition-id]').forEach((cell) => {
-				const hasJudgeValue = !activeJudgeRow || Number.isFinite(competitionScore(competitionCell(activeJudgeRow, cell.dataset.competitionId)));
+				const hasJudgeValue = !activeJudgeRow || competitionCell(activeJudgeRow, cell.dataset.competitionId)?.hasAttribute('data-score');
 				cell.hidden = activeCompetitionId
 					? cell.dataset.competitionId !== activeCompetitionId
 					: !hasJudgeValue;
@@ -163,23 +147,12 @@ if (matrix) {
 				const selectedCompetitionCell = activeCompetitionId ? competitionCell(row, activeCompetitionId) : null;
 				row.hidden = (activeJudgeRow && row !== activeJudgeRow) ||
 					(nameQuery && !judgeName(row).toLocaleLowerCase().includes(nameQuery)) ||
-					(activeCompetitionId && !Number.isFinite(competitionScore(selectedCompetitionCell)));
+					(activeCompetitionId && !selectedCompetitionCell?.hasAttribute('data-score'));
 				const summaryCell = row.querySelector('[data-summary-cell]');
-				const value = activeCompetitionId ? competitionScore(selectedCompetitionCell) : dataValue(row, 'overall');
-				if (activeCompetitionId) {
-					summaryCell.textContent = selectedCompetitionCell?.querySelector('.cell-detail-button')?.textContent;
-				} else {
-					const support = document.createElement('span');
-					const confidence = document.createElement('small');
-					support.textContent = `${Math.round(dataValue(row, 'overallSupport'))}%`;
-					confidence.textContent = `confidence ${Math.round(dataValue(row, 'overallConfidence') * 100)}%`;
-					summaryCell.replaceChildren(support, confidence);
-				}
-				if (activeCompetitionId) setScoreClass(summaryCell, value, row.dataset.eligible === 'true' && Number.isFinite(value));
-				else summaryCell.classList.remove('positive', 'negative', 'neutral');
+				summaryCell.textContent = activeCompetitionId ? selectedCompetitionCell?.dataset.scoreLabel ?? '—' : originalSupport.get(row);
 			});
 
-			summaryHeading.textContent = activeCompetitionId ? 'Competition value' : 'Overall support';
+			summaryHeading.textContent = activeCompetitionId ? 'Competition support' : 'Support';
 			judgeStatus.hidden = !activeJudgeRow;
 			competitionStatus.hidden = !activeCompetitionId;
 			filterBar.hidden = !activeJudgeRow && !activeCompetitionId;

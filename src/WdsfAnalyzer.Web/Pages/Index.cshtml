@@ -56,12 +56,12 @@ else
 
     <section class="data-section judge-section">
         <div class="section-heading">
-            <div><p class="eyebrow">All supported rounds</p><h2>Judge matrix</h2></div>
-            <p>P = preliminary · F = final · Δ = final-place deviation</p>
+            <div><p class="eyebrow">Last round reached</p><h2>Judge matrix</h2></div>
+            <p>One score per competition: P = recall marks · F = final rank · Δ = difference from official dance place</p>
         </div>
         @if (judges.Count == 0)
         {
-            <div class="notice">No supported preliminary marks were found on the published Results pages.</div>
+            <div class="notice">No adjudicator marks were found in the published reports.</div>
         }
         else
         {
@@ -81,10 +81,8 @@ else
                         <button type="button" class="column-sort-button" data-matrix-sort="name" aria-pressed="false">Adjudicator <span aria-hidden="true">↑</span></button>
                         <input type="search" data-judge-search aria-label="Filter adjudicators by name" placeholder="Filter name" autocomplete="off" />
                     </th>
-                    <th><button type="button" class="column-sort-button" data-matrix-sort="overall" aria-pressed="true"><span data-summary-heading>Overall</span><span aria-hidden="true">↓</span></button></th>
-                    <th><button type="button" class="column-sort-button" data-matrix-sort="preliminary" aria-pressed="false">Average P <span aria-hidden="true">↓</span></button></th>
-                    <th><button type="button" class="column-sort-button" data-matrix-sort="final" aria-pressed="false">Average F <span aria-hidden="true">↓</span></button></th>
-                    <th><button type="button" class="column-sort-button" data-matrix-sort="coverage" aria-pressed="false">Competitions <span aria-hidden="true">↓</span></button></th>
+                    <th><button type="button" class="column-sort-button" data-matrix-sort="overall" aria-pressed="true"><span data-summary-heading>Support</span><span aria-hidden="true">↓</span></button></th>
+                    <th><button type="button" class="column-sort-button" data-matrix-sort="coverage" aria-pressed="false">Scored rounds <span aria-hidden="true">↓</span></button></th>
                     @foreach (var competition in analyzedCompetitions)
                     {
                         var city = competition.Location.Split(',')[0].Trim();
@@ -104,38 +102,23 @@ else
                     <tbody>
                     @foreach (var judge in judges)
                     {
-                        var eligible = judge.CompetitionCount >= 3;
-                        var averageP = judge.AveragePreliminarySupport;
-                        var averageF = judge.AverageFinalSupport;
-                        var averageFDeviation = judge.AverageRelativeFinalDeviation;
                         <tr data-judge-row
-                            data-overall="@judge.OverallRanking.ToString(System.Globalization.CultureInfo.InvariantCulture)"
-                            data-overall-support="@judge.OverallSupport.ToString(System.Globalization.CultureInfo.InvariantCulture)"
-                            data-overall-confidence="@judge.OverallConfidence.ToString(System.Globalization.CultureInfo.InvariantCulture)"
-                            data-overall-p="@(averageP?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")"
-                            data-overall-f="@(averageF?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")"
-                            data-overall-f-deviation="@(averageFDeviation?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")"
-                            data-coverage="@judge.CompetitionCount"
-                            data-eligible="@eligible.ToString().ToLowerInvariant()">
-                            <td><button type="button" class="judge-filter-button" data-judge-filter="@judge.Name" aria-pressed="false"><strong>@judge.Name</strong></button>@if (!eligible) { <small>Limited sample</small> }</td>
-                            <td class="support-index" data-summary-cell data-overall-text="@judge.OverallSupport.ToString("0")% · confidence @((judge.OverallConfidence * 100).ToString("0"))%"><span>@judge.OverallSupport.ToString("0")%</span><small>confidence @((judge.OverallConfidence * 100).ToString("0"))%</small></td>
-                            <td class="deviation @(eligible && averageP.HasValue ? (averageP > 50 ? "positive" : averageP < 50 ? "negative" : "neutral") : "")">@(averageP.HasValue ? $"P {averageP:0}%" : "—")</td>
-                            <td class="deviation @(eligible && averageF.HasValue ? (averageF > 50 ? "positive" : averageF < 50 ? "negative" : "neutral") : "")">@(averageF.HasValue ? $"F {averageF:0}%" : "—")@if (averageFDeviation.HasValue) { <small>Δ @averageFDeviation.Value.ToString("+0.00;-0.00;0.00")</small> }</td>
-                            <td>@judge.CompetitionCount <small>@judge.ObservationCount @(judge.ObservationCount == 1 ? "observation" : "observations")</small></td>
+                            data-overall-support="@(judge.OverallSupport?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")"
+                            data-coverage="@judge.CompetitionCount">
+                            <td><button type="button" class="judge-filter-button" data-judge-filter="@judge.Name" aria-pressed="false"><strong>@judge.Name</strong></button></td>
+                            <td class="support-index" data-summary-cell><span>@(judge.OverallSupport is { } support ? $"{support:0}%" : "—")</span></td>
+                            <td>@judge.CoverageLabel</td>
                             @foreach (var competition in analyzedCompetitions)
                             {
                                 if (judge.CompetitionValues.TryGetValue(competition.Id, out var value))
                                 {
-                                    var competitionScore = value.FinalSupport ?? value.PreliminarySupport;
-                                    var direction = competitionScore - 50;
-                                    <td class="deviation @(eligible && competitionScore.HasValue ? (direction > 0 ? "positive" : direction < 0 ? "negative" : "neutral") : "")" data-competition-id="@competition.Id" data-score="@(competitionScore?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")" data-final-support="@(value.FinalSupport?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")" data-preliminary-support="@(value.PreliminarySupport?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")" data-final-deviation="@(value.FinalDeviation?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")">
+                                    <td class="deviation" data-competition-id="@competition.Id" data-score="@(value.Support?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")" data-score-label="@value.ScoreLabel">
                                         <button type="button"
                                                 class="cell-detail-button"
                                                 data-detail-url="@Url.Page("/Index", "CellDetail", new { min = Model.Min, coverageStart = Model.CoverageStart, judgeName = judge.Name, competitionId = competition.Id })"
                                                 aria-expanded="false"
                                                 aria-label="Show round details for @judge.Name at @competition.Location">
-                                            <span class="competition-score-line"><span>F @(value.FinalSupport.HasValue ? $"{value.FinalSupport:0}%" : "—")</span>@if (value.FinalDeviation.HasValue) { <small>Δ @value.FinalDeviation.Value.ToString("+0.00;-0.00;0.00")</small> }</span>
-                                            <span class="competition-score-line">P @(value.PreliminarySupport.HasValue ? $"{value.PreliminarySupport:0}%" : "—")</span>
+                                            <span class="competition-score-line"><span>@value.ScoreLabel</span>@if (value.ScoreDetail.Length > 0) { <small>@value.ScoreDetail</small> }</span>
                                         </button>
                                     </td>
                                 }
@@ -169,11 +152,9 @@ else
                     <label>
                         Sort by
                         <select data-mobile-matrix-sort>
-                            <option value="overall">Overall support</option>
-                            <option value="competition" hidden>Competition value</option>
-                            <option value="final">Final</option>
-                            <option value="preliminary">Preliminary</option>
-                            <option value="coverage">Competitions</option>
+                            <option value="overall">Support</option>
+                            <option value="competition" hidden>Competition support</option>
+                            <option value="coverage">Scored rounds</option>
                             <option value="name">Adjudicator</option>
                         </select>
                     </label>
@@ -182,49 +163,34 @@ else
                 <div class="mobile-judge-list" data-mobile-judge-list>
                 @foreach (var judge in judges)
                 {
-                    var averageP = judge.AveragePreliminarySupport;
-                    var averageF = judge.AverageFinalSupport;
-                    var averageFDeviation = judge.AverageRelativeFinalDeviation;
                     var judgeCompetitions = analyzedCompetitions
                         .Where(competition => judge.CompetitionValues.ContainsKey(competition.Id))
                         .ToList();
                     <article class="mobile-judge-card"
                              data-mobile-judge-card
                              data-name="@judge.Name"
-                             data-overall="@judge.OverallSupport.ToString(System.Globalization.CultureInfo.InvariantCulture)"
-                             data-final="@(averageF?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")"
-                             data-preliminary="@(averageP?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")"
+                             data-overall="@(judge.OverallSupport?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")"
                              data-coverage="@judge.CompetitionCount">
                         <button type="button" class="mobile-judge-toggle" data-mobile-judge-toggle aria-expanded="false">
-                            <span class="mobile-judge-name"><strong>@judge.Name</strong>@if (judge.CompetitionCount < 3) { <small>Limited sample</small> }</span>
-                            <span class="mobile-judge-overall"><strong>@judge.OverallSupport.ToString("0")%</strong><small>confidence @((judge.OverallConfidence * 100).ToString("0"))%</small></span>
+                            <span class="mobile-judge-name"><strong>@judge.Name</strong></span>
+                            <span class="mobile-judge-overall"><strong>@(judge.OverallSupport is { } support ? $"{support:0}%" : "—")</strong><small>@judge.CoverageLabel</small></span>
                             <span class="mobile-judge-chevron" aria-hidden="true">+</span>
                         </button>
-                        <dl class="mobile-judge-metrics">
-                            <div><dt>Preliminary</dt><dd>@(averageP.HasValue ? $"{averageP:0}%" : "—")</dd></div>
-                            <div><dt>Final</dt><dd>@(averageF.HasValue ? $"{averageF:0}%" : "—")@if (averageFDeviation.HasValue) { <small>Δ @averageFDeviation.Value.ToString("+0.00;-0.00;0.00")</small> }</dd></div>
-                            <div><dt>Competitions</dt><dd>@judge.CompetitionCount</dd></div>
-                        </dl>
                         <div class="mobile-competition-list" data-mobile-competition-list hidden>
                         @foreach (var competition in judgeCompetitions)
                         {
                             var value = judge.CompetitionValues[competition.Id];
-                            var competitionScore = value.FinalSupport ?? value.PreliminarySupport;
-                            var direction = competitionScore - 50;
-                            var directionClass = judge.CompetitionCount >= 3 && competitionScore.HasValue
-                                ? direction > 0 ? "positive" : direction < 0 ? "negative" : "neutral"
-                                : "";
                             <button type="button"
-                                    class="mobile-competition-button cell-detail-button @directionClass"
+                                    class="mobile-competition-button cell-detail-button"
                                     data-mobile-competition-id="@competition.Id"
-                                    data-score="@(competitionScore?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")"
-                                    data-score-label="@(value.FinalSupport.HasValue ? $"F {value.FinalSupport:0}%" : value.PreliminarySupport.HasValue ? $"P {value.PreliminarySupport:0}%" : "—")"
-                                    data-score-detail="@(value.FinalDeviation.HasValue ? $"Δ {value.FinalDeviation.Value:+0.00;-0.00;0.00}" : competition.Date.ToString("dd MMM yyyy"))"
+                                    data-score="@(value.Support?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")"
+                                    data-score-label="@value.ScoreLabel"
+                                    data-score-detail="@value.ScoreDetail"
                                     data-detail-url="@Url.Page("/Index", "CellDetail", new { min = Model.Min, coverageStart = Model.CoverageStart, judgeName = judge.Name, competitionId = competition.Id })"
                                     aria-expanded="false"
                                     aria-label="Show round details for @judge.Name at @competition.Location">
                                 <span class="mobile-competition-place"><strong>@competition.Location.Split(',')[0].Trim()</strong><small>@competition.Date.ToString("dd MMM yyyy")</small></span>
-                                <span class="mobile-competition-score"><span>F @(value.FinalSupport.HasValue ? $"{value.FinalSupport:0}%" : "—")@if (value.FinalDeviation.HasValue) { <small>Δ @value.FinalDeviation.Value.ToString("+0.00;-0.00;0.00")</small> }</span><span>P @(value.PreliminarySupport.HasValue ? $"{value.PreliminarySupport:0}%" : "—")</span></span>
+                                <span class="mobile-competition-score"><span>@value.ScoreLabel</span>@if (value.ScoreDetail.Length > 0) { <small>@value.ScoreDetail</small> }</span>
                                 <span class="mobile-competition-arrow" aria-hidden="true">›</span>
                             </button>
                         }

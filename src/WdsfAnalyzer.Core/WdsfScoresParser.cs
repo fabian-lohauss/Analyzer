@@ -12,16 +12,24 @@ public sealed partial class WdsfScoresParser
         string athleteName,
         string? partnerName,
         string competitionId,
-        DateOnly date)
+        DateOnly date) => ParseReport(html, athleteName, partnerName, competitionId, date).Observations;
+
+    internal FinalReport<AbsoluteFinalObservation> ParseReport(
+        string html, string athleteName, string? partnerName, string competitionId, DateOnly date)
     {
         var document = new HtmlDocument();
         document.LoadHtml(html);
         var observations = new List<AbsoluteFinalObservation>();
+        bool? reachedFinal = null;
 
         foreach (var table in document.DocumentNode.SelectNodes("//table[contains(concat(' ', normalize-space(@class), ' '), ' scores ')]") ?? Enumerable.Empty<HtmlNode>())
         {
             var targetRow = (table.SelectNodes("./tbody/tr") ?? Enumerable.Empty<HtmlNode>())
                 .FirstOrDefault(row => IsTargetCouple(row, athleteName, partnerName));
+            if (targetRow is not null)
+                reachedFinal = true;
+            else if (table.SelectSingleNode("./tbody/tr/td[contains(concat(' ', normalize-space(@class), ' '), ' number ')]") is not null)
+                reachedFinal ??= false;
             var finalistCount = (table.SelectNodes("./tbody/tr") ?? Enumerable.Empty<HtmlNode>()).Count();
             var headerRow = table.SelectSingleNode("./thead/tr");
             if (targetRow is null || headerRow is null)
@@ -71,7 +79,7 @@ public sealed partial class WdsfScoresParser
                 finalistCount)));
         }
 
-        return observations;
+        return new(reachedFinal, observations);
     }
 
     private static int ColumnOffset(HtmlNode headerRow, Func<HtmlNode, bool> predicate)

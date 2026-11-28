@@ -58,32 +58,27 @@ public sealed partial class WdsfAnalysisSource(
                 var danceMarksTask = TryParsePageAsync(
                     competition.MarksUrl,
                     html => marksParser.Parse(html, analysis.Athlete.Name, analysis.Partnership?.PartnerName, competition.Id, competition.Date));
-                var preliminary = await preliminaryTask;
-                var danceMarks = await danceMarksTask;
-                if (competition.Placement is null or > 6)
-                {
-                    return new CompetitionObservations(preliminary, danceMarks, [], []);
-                }
+                var preliminary = await preliminaryTask ?? [];
+                var danceMarks = await danceMarksTask ?? [];
+                var relative = await TryParsePageAsync(
+                    competition.FinalUrl,
+                    html => finalParser.ParseReport(html, analysis.Athlete.Name, analysis.Partnership?.PartnerName, competition.Id, competition.Date));
+                if (relative?.Observations.Count > 0)
+                    return new CompetitionObservations(competition.Id, preliminary, danceMarks, relative.Observations, [], true);
 
                 var absolute = await TryParsePageAsync(
                     competition.ScoresUrl,
-                    html => scoresParser.Parse(html, analysis.Athlete.Name, analysis.Partnership?.PartnerName, competition.Id, competition.Date));
-                if (absolute.Count > 0)
-                {
-                    return new CompetitionObservations(preliminary, danceMarks, [], absolute);
-                }
-
-                var relative = await TryParsePageAsync(
-                    competition.FinalUrl,
-                    html => finalParser.Parse(html, analysis.Athlete.Name, analysis.Partnership?.PartnerName, competition.Id, competition.Date));
-                return new CompetitionObservations(preliminary, danceMarks, relative, []);
+                    html => scoresParser.ParseReport(html, analysis.Athlete.Name, analysis.Partnership?.PartnerName, competition.Id, competition.Date));
+                var reachedFinal = relative?.ReachedFinal == true || absolute?.ReachedFinal == true
+                    ? true : relative?.ReachedFinal ?? absolute?.ReachedFinal;
+                return new CompetitionObservations(competition.Id, preliminary, danceMarks, [], absolute?.Observations ?? [], reachedFinal);
             }
             finally
             {
                 concurrency.Release();
             }
 
-            async Task<IReadOnlyList<T>> TryParsePageAsync<T>(Uri url, Func<string, IReadOnlyList<T>> parse)
+            async Task<T?> TryParsePageAsync<T>(Uri url, Func<string, T> parse) where T : class
             {
                 try
                 {
@@ -94,11 +89,11 @@ public sealed partial class WdsfAnalysisSource(
                 }
                 catch (HttpRequestException)
                 {
-                    return [];
+                    return null;
                 }
                 catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
                 {
-                    return [];
+                    return null;
                 }
             }
         });
@@ -108,12 +103,14 @@ public sealed partial class WdsfAnalysisSource(
             results.SelectMany(result => result.Preliminary).ToList(),
             results.SelectMany(result => result.PreliminaryDance).ToList(),
             results.SelectMany(result => result.RelativeFinal).ToList(),
-            results.SelectMany(result => result.AbsoluteFinal).ToList());
+            results.SelectMany(result => result.AbsoluteFinal).ToList(),
+            results.ToDictionary(result => result.CompetitionId, result => result.ReachedFinal, StringComparer.OrdinalIgnoreCase));
     }
 
-    private static IReadOnlyList<JudgeSummary> Summarize(AnalysisObservations observations)
+    internal static IReadOnlyList<JudgeSummary> Summarize(AnalysisObservations observations)
     {
-        var decisiveRounds = observations.Preliminary
+        var decisiveRounds = observations.Preliminary.Select(mark => (mark.CompetitionId, mark.Round))
+            .Concat(observations.PreliminaryDance.Select(mark => (mark.CompetitionId, mark.Round)))
             .GroupBy(mark => mark.CompetitionId, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(
                 competition => competition.Key,
@@ -122,7 +119,11 @@ public sealed partial class WdsfAnalysisSource(
         var decisivePreliminary = observations.Preliminary
             .Where(mark => decisiveRounds.TryGetValue(mark.CompetitionId, out var round) && mark.Round.Equals(round, StringComparison.OrdinalIgnoreCase))
             .ToList();
+        var decisiveDance = observations.PreliminaryDance
+            .Where(mark => decisiveRounds.TryGetValue(mark.CompetitionId, out var round) && mark.Round.Equals(round, StringComparison.OrdinalIgnoreCase))
+            .ToList();
         var names = decisivePreliminary.Select(mark => mark.JudgeName)
+            .Concat(decisiveDance.Select(mark => mark.JudgeName))
             .Concat(observations.RelativeFinal.Select(mark => mark.JudgeName))
             .Concat(observations.AbsoluteFinal.Select(mark => mark.JudgeName))
             .Distinct(StringComparer.OrdinalIgnoreCase);
@@ -135,6 +136,7 @@ public sealed partial class WdsfAnalysisSource(
                 var relative = observations.RelativeFinal.Where(mark => mark.JudgeName.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
                 var absolute = observations.AbsoluteFinal.Where(mark => mark.JudgeName.Equals(name, StringComparison.OrdinalIgnoreCase)).ToList();
                 var competitionIds = scoredPreliminary.Select(mark => mark.CompetitionId)
+                    .Concat(decisiveDance.Where(mark => mark.JudgeName.Equals(name, StringComparison.OrdinalIgnoreCase)).Select(mark => mark.CompetitionId))
                     .Concat(relative.Select(mark => mark.CompetitionId))
                     .Concat(absolute.Select(mark => mark.CompetitionId))
                     .Distinct(StringComparer.OrdinalIgnoreCase);
@@ -149,102 +151,57 @@ public sealed partial class WdsfAnalysisSource(
                     var relativeMarks = relative.Where(mark => mark.CompetitionId.Equals(competitionId, StringComparison.OrdinalIgnoreCase)).ToList();
                     var absoluteMarks = absolute.Where(mark => mark.CompetitionId.Equals(competitionId, StringComparison.OrdinalIgnoreCase)).ToList();
                     var finalDeviations = relativeMarks.Select(mark => mark.Deviation).Concat(absoluteMarks.Select(mark => mark.Deviation)).ToList();
-                    var finalSupports = relativeMarks.Select(mark => CalculateFinalSupport(mark.JudgeRank, mark.AchievedDancePlace, mark.FinalistCount))
-                        .Concat(absoluteMarks.Select(mark => CalculateFinalSupport(mark.DerivedRank!.Value, mark.AchievedDancePlace, mark.FinalistCount)))
+                    var finalSupports = relativeMarks.Select(mark => CalculateFinalSupport(mark.JudgeRank, mark.FinalistCount))
+                        .Concat(absoluteMarks.Select(mark => CalculateFinalSupport(mark.DerivedRank!.Value, mark.FinalistCount)))
                         .ToList();
-                    var preliminaryDetails = preliminaryDanceMarks.Count > 0
-                        ? preliminaryDanceMarks.Select(mark => new JudgeRoundDetail(
+                    var isFinal = finalSupports.Count > 0;
+                    var canScorePreliminary = !isFinal && observations.ReachedFinal.TryGetValue(competitionId, out var reachedFinal) && reachedFinal == false;
+                    var preliminarySupport = canScorePreliminary && (scoredPreliminaryMarks.Count > 0 || scoredPreliminaryDanceMarks.Count > 0)
+                        ? CalculatePreliminarySupport(scoredPreliminaryMarks, scoredPreliminaryDanceMarks)
+                        : (decimal?)null;
+                    var danceRounds = preliminaryDanceMarks.Select(mark => mark.Round).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    var preliminaryDetails = preliminaryDanceMarks.Select(mark => new JudgeRoundDetail(
                             mark.Round, mark.Dance, mark.PanelMarks, mark.RawValue, JudgeValueKind.Preliminary,
-                            decisiveRounds.TryGetValue(competitionId, out var decisiveRound) && decisiveRound.Equals(mark.Round, StringComparison.OrdinalIgnoreCase)))
-                        : preliminaryMarks.Select(mark => new JudgeRoundDetail(
+                            preliminarySupport.HasValue && decisiveRounds[competitionId].Equals(mark.Round, StringComparison.OrdinalIgnoreCase)))
+                        .Concat(preliminaryMarks.Where(mark => !danceRounds.Contains(mark.Round)).Select(mark => new JudgeRoundDetail(
                             mark.Round, null, mark.PanelAverage, mark.RawValue, JudgeValueKind.Preliminary,
-                            decisiveRounds.TryGetValue(competitionId, out var decisiveRound) && decisiveRound.Equals(mark.Round, StringComparison.OrdinalIgnoreCase)));
+                            preliminarySupport.HasValue && decisiveRounds[competitionId].Equals(mark.Round, StringComparison.OrdinalIgnoreCase))));
                     var details = preliminaryDetails
                         .Concat(relativeMarks.Select(mark => new JudgeRoundDetail(
                             "Final", mark.Dance, mark.AchievedDancePlace, mark.JudgeRank, JudgeValueKind.RelativeFinal)))
                         .Concat(absoluteMarks.Select(mark => new JudgeRoundDetail(
                             "Final", mark.Dance, mark.AchievedDancePlace, mark.DerivedRank!.Value, JudgeValueKind.RelativeFinal)))
                         .ToList();
-                    var isFinal = finalDeviations.Count > 0;
+                    var recallDances = scoredPreliminaryDanceMarks.Count;
                     return new JudgeCompetitionValue(
                         competitionId,
-                        scoredPreliminaryMarks.Count > 0
-                            ? CalculatePreliminarySupport(scoredPreliminaryMarks, scoredPreliminaryDanceMarks)
-                            : null,
+                        preliminarySupport,
                         isFinal ? finalSupports.Average() : null,
                         details.Count,
                         details,
-                        isFinal ? finalDeviations.Average() : null);
+                        isFinal ? finalDeviations.Average() : null,
+                        LastRoundUnavailable: !isFinal && !preliminarySupport.HasValue,
+                        RecallMarks: preliminarySupport.HasValue && recallDances > 0 ? (int)scoredPreliminaryDanceMarks.Sum(mark => mark.RawValue) : null,
+                        RecallDances: preliminarySupport.HasValue && recallDances > 0 ? recallDances : null);
                 }, StringComparer.OrdinalIgnoreCase);
 
-                var finalObservationCount = relative.Count + absolute.Count;
-                var averageFinalSupport = finalObservationCount > 0
-                    ? relative.Select(mark => CalculateFinalSupport(mark.JudgeRank, mark.AchievedDancePlace, mark.FinalistCount))
-                        .Concat(absolute.Select(mark => CalculateFinalSupport(mark.DerivedRank!.Value, mark.AchievedDancePlace, mark.FinalistCount)))
-                        .Average()
-                    : (decimal?)null;
-                var averageFinalDeviation = finalObservationCount > 0
-                    ? (relative.Sum(mark => mark.Deviation) + absolute.Sum(mark => mark.Deviation)) / finalObservationCount
-                    : (decimal?)null;
-                var averagePreliminarySupport = scoredPreliminary.Count > 0
-                    ? scoredPreliminary.GroupBy(mark => mark.CompetitionId, StringComparer.OrdinalIgnoreCase)
-                        .Average(competition => CalculatePreliminarySupport(
-                            competition,
-                            preliminaryDance.Where(mark =>
-                                mark.CompetitionId.Equals(competition.Key, StringComparison.OrdinalIgnoreCase) &&
-                                decisiveRounds.TryGetValue(competition.Key, out var decisiveRound) &&
-                                decisiveRound.Equals(mark.Round, StringComparison.OrdinalIgnoreCase))))
-                    : (decimal?)null;
+                var values = competitionValues.Values;
 
                 return new JudgeSummary(
                     name,
-                    competitionValues.Count,
-                    scoredPreliminary.Select(mark => mark.CompetitionId).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-                    relative.Select(mark => mark.CompetitionId).Concat(absolute.Select(mark => mark.CompetitionId)).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-                    preliminary.Count + relative.Count + absolute.Count,
-                    averagePreliminarySupport,
-                    averageFinalSupport,
-                    averageFinalDeviation,
-                    0,
-                    0,
-                    0,
+                    values.Count(value => value.Support.HasValue),
+                    values.Count(value => value.PreliminarySupport.HasValue),
+                    values.Count(value => value.FinalSupport.HasValue),
+                    values.Sum(value => value.ObservationCount),
+                    values.Average(value => value.Support),
                     competitionValues);
             })
             .ToList();
 
-        var adjustedPreliminary = summaries
-            .Where(summary => summary.AveragePreliminarySupport.HasValue)
-            .ToDictionary(summary => summary.Name, summary => Adjust(summary.AveragePreliminarySupport!.Value, summary.PreliminaryCompetitionCount));
-        var adjustedFinal = summaries
-            .Where(summary => summary.AverageFinalSupport.HasValue)
-            .ToDictionary(summary => summary.Name, summary => Adjust(summary.AverageFinalSupport!.Value, summary.FinalCompetitionCount));
-        var preliminaryValues = adjustedPreliminary.Values.ToList();
-        var finalValues = adjustedFinal.Values.ToList();
-
-        return summaries.Select(summary => summary with
-            {
-                OverallSupport = CalculateOverallSupport(
-                    summary.AveragePreliminarySupport,
-                    summary.AverageFinalSupport),
-                OverallConfidence = CalculateOverallSupport(
-                    summary.AveragePreliminarySupport.HasValue ? Confidence(summary.PreliminaryCompetitionCount) : null,
-                    summary.AverageFinalSupport.HasValue ? Confidence(summary.FinalCompetitionCount) : null),
-                OverallRanking =
-                    (adjustedPreliminary.TryGetValue(summary.Name, out var preliminary) ? 0.4m * Confidence(summary.PreliminaryCompetitionCount) * Percentile(preliminary, preliminaryValues) : 0) +
-                    (adjustedFinal.TryGetValue(summary.Name, out var final) ? 0.6m * Confidence(summary.FinalCompetitionCount) * Percentile(final, finalValues) : 0)
-            })
+        return summaries
             .OrderByDescending(summary => summary.OverallSupport)
-            .ThenByDescending(summary => summary.CompetitionCount)
             .ThenBy(summary => summary.Name)
             .ToList();
-    }
-
-    internal static decimal CalculateOverallSupport(decimal? preliminary, decimal? final)
-    {
-        var weight = (preliminary.HasValue ? 0.4m : 0) + (final.HasValue ? 0.6m : 0);
-        return weight == 0
-            ? 0
-            : ((preliminary ?? 0) * 0.4m + (final ?? 0) * 0.6m) / weight;
     }
 
     internal static decimal CalculatePreliminarySupport(
@@ -258,50 +215,37 @@ public sealed partial class WdsfAnalysisSource(
         return Math.Clamp(percentage, 0m, 100m);
     }
 
-    internal static decimal CalculateFinalSupport(decimal judgeRank, decimal achievedPlace, int finalistCount) =>
+    internal static decimal CalculateFinalSupport(decimal judgeRank, int finalistCount) =>
         finalistCount <= 1
             ? 100m
             : Math.Clamp(
-                100m * (finalistCount - judgeRank) / (finalistCount - 1) +
-                50m * (achievedPlace - judgeRank) / (finalistCount - 1),
+                100m * (finalistCount - judgeRank) / (finalistCount - 1),
                 0m,
                 100m);
-
-    private static decimal Adjust(decimal average, int competitionCount) =>
-        average * Confidence(competitionCount);
-
-    private static decimal Confidence(int competitionCount) =>
-        competitionCount / (competitionCount + 3m);
-
-    private static decimal Percentile(decimal value, IReadOnlyList<decimal> values)
-    {
-        if (values.Count <= 1)
-        {
-            return 1;
-        }
-
-        var below = values.Count(candidate => candidate < value);
-        var equal = values.Count(candidate => candidate == value);
-        return (below + (equal - 1) / 2m) / (values.Count - 1m);
-    }
 
     private static int RoundOrder(string round)
     {
         var digits = new string(round.Where(char.IsDigit).ToArray());
+        var label = round.Replace("-", "", StringComparison.Ordinal).Replace(" ", "", StringComparison.Ordinal);
+        if (label.Equals("semifinal", StringComparison.OrdinalIgnoreCase)) return int.MaxValue;
+        if (label.Equals("quarterfinal", StringComparison.OrdinalIgnoreCase)) return int.MaxValue - 1;
         return int.TryParse(digits, out var number) ? number : 0;
     }
 
     private sealed record CompetitionObservations(
+        string CompetitionId,
         IReadOnlyList<PreliminaryObservation> Preliminary,
         IReadOnlyList<PreliminaryDanceObservation> PreliminaryDance,
         IReadOnlyList<RelativeFinalObservation> RelativeFinal,
-        IReadOnlyList<AbsoluteFinalObservation> AbsoluteFinal);
+        IReadOnlyList<AbsoluteFinalObservation> AbsoluteFinal,
+        bool? ReachedFinal);
 
-    private sealed record AnalysisObservations(
+    internal sealed record AnalysisObservations(
         IReadOnlyList<PreliminaryObservation> Preliminary,
         IReadOnlyList<PreliminaryDanceObservation> PreliminaryDance,
         IReadOnlyList<RelativeFinalObservation> RelativeFinal,
-        IReadOnlyList<AbsoluteFinalObservation> AbsoluteFinal);
+        IReadOnlyList<AbsoluteFinalObservation> AbsoluteFinal,
+        IReadOnlyDictionary<string, bool?> ReachedFinal);
 
     private async Task<Uri> ResolveProfileUrlAsync(string min, CancellationToken cancellationToken)
     {

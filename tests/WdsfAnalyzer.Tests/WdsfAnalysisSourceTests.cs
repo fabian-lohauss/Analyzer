@@ -4,22 +4,50 @@ namespace WdsfAnalyzer.Tests;
 
 public sealed class WdsfAnalysisSourceTests
 {
-    [Theory]
-    [InlineData(100.0, 100.0, 100.0)]
-    [InlineData(100.0, null, 100.0)]
-    [InlineData(null, 80.0, 80.0)]
-    [InlineData(50.0, 100.0, 80.0)]
-    public void CalculateOverallSupport_weights_only_available_stages(
-        double? preliminary,
-        double? final,
-        double expected)
-    {
-        var result = WdsfAnalysisSource.CalculateOverallSupport(
-            preliminary.HasValue ? (decimal)preliminary.Value : null,
-            final.HasValue ? (decimal)final.Value : null);
+    private static readonly DateOnly Date = new(2026, 1, 1);
 
-        Assert.Equal((decimal)expected, result);
+    [Fact]
+    public void Summarize_ties_full_recall_and_first_place_support()
+    {
+        var judges = WdsfAnalysisSource.Summarize(new(
+            [Preliminary("1", "Asis", 5), Preliminary("2", "Asis", 5), Preliminary("3", "Cornelia", 5)],
+            [], [Final("3", "Cornelia", 1, 3)], [],
+            new Dictionary<string, bool?> { ["1"] = false, ["2"] = false, ["3"] = true }));
+
+        Assert.All(judges, judge => Assert.Equal(100m, judge.OverallSupport));
+        Assert.Equal("2 preliminary", judges.Single(judge => judge.Name == "Asis").CoverageLabel);
+        var finalist = judges.Single(judge => judge.Name == "Cornelia");
+        Assert.Equal("1 final", finalist.CoverageLabel);
+        var value = finalist.CompetitionValues["3"];
+        Assert.Equal(2m, value.FinalDeviation);
+        Assert.Null(value.PreliminarySupport);
+        Assert.Contains(value.Details, mark => mark.Kind == JudgeValueKind.Preliminary && !mark.IncludedInScore);
     }
+
+    [Fact]
+    public void Summarize_weights_competitions_equally_and_does_not_substitute_earlier_rounds()
+    {
+        var summary = Assert.Single(WdsfAnalysisSource.Summarize(new(
+            [Preliminary("1", "Judge One", 5) with { Round = "1. Round" }, Preliminary("2", "Judge One", 5),
+             Preliminary("3", "Judge One", 5)],
+            Enumerable.Range(1, 5).Select(dance => new PreliminaryDanceObservation(
+                "1", Date, "Semi-final", $"Dance {dance}", "Judge One", "A", dance <= 3 ? 1m : 0m, 5m)).ToList(),
+            Enumerable.Range(1, 5).Select(dance => Final("2", "Judge One", 1, 1) with { Dance = $"Dance {dance}" }).ToList(),
+            [], new Dictionary<string, bool?> { ["1"] = false, ["2"] = true, ["3"] = true })));
+
+        Assert.Equal(80m, summary.OverallSupport);
+        Assert.Equal(2, summary.CompetitionCount);
+        Assert.Equal("1 preliminary · 1 final", summary.CoverageLabel);
+        Assert.Equal("3/5 marks", summary.CompetitionValues["1"].ScoreDetail);
+        Assert.Null(summary.CompetitionValues["3"].Support);
+        Assert.True(summary.CompetitionValues["3"].LastRoundUnavailable);
+    }
+
+    private static PreliminaryObservation Preliminary(string id, string judge, int marks) =>
+        new(id, Date, "Semi-final", judge, "A", marks, marks, 0);
+
+    private static RelativeFinalObservation Final(string id, string judge, int rank, int place) =>
+        new(id, Date, "Waltz", judge, "A", rank, place, place - rank, 6);
 
     [Fact]
     public void CalculatePreliminarySupport_returns_percentage_of_dance_marks()
@@ -50,17 +78,13 @@ public sealed class WdsfAnalysisSourceTests
     }
 
     [Theory]
-    [InlineData(1, 1, 100)]
-    [InlineData(3, 5, 80)]
-    [InlineData(3, 3, 60)]
-    [InlineData(3, 1, 40)]
+    [InlineData(1, 6, 100)]
+    [InlineData(3, 6, 60)]
     [InlineData(6, 6, 0)]
-    public void CalculateFinalSupport_weights_rank_by_achieved_place_deviation(
-        decimal rank,
-        decimal achievedPlace,
-        decimal expected)
+    [InlineData(7, 7, 0)]
+    public void CalculateFinalSupport_uses_rank_and_field_size_only(int rank, int finalistCount, int expected)
     {
-        var result = WdsfAnalysisSource.CalculateFinalSupport(rank, achievedPlace, 6);
+        var result = WdsfAnalysisSource.CalculateFinalSupport(rank, finalistCount);
 
         Assert.Equal(expected, result);
     }
